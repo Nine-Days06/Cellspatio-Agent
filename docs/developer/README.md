@@ -18,6 +18,7 @@
 | 找一个模块或文件 | [模块地图](modules.md) |
 | 改对话、确认卡或受控分析 | [关键流程](flows.md) |
 | 改 React 页面或状态 | [前端](frontend.md) |
+| 改 Windows 桌面壳或本地进程 | [桌面壳](desktop.md) |
 | 改知识库、检索或 Ollama | [知识库](knowledge-base.md) |
 | 改证据卡或公共证据服务 | [证据与治理](evidence.md) |
 | 写测试或跑提交门禁 | [测试与门禁](testing.md) |

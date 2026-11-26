@@ -7,7 +7,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `src/api/` | FastAPI 路由、应用工厂、SSE、会话锁、工作区中间件、登录/上传与受控阶段 HTTP 映射 |
+| `src/api/` | FastAPI 路由、应用工厂、SSE、会话锁、工作区中间件、登录/上传、受控阶段 HTTP 映射与桌面宿主 token/CORS 边界 |
 | `src/control/` | Agent 运行时、工具路由、技能、工作流、WRROC、快照、KG 记忆 |
 | `src/analysis/` | 受控单细胞固定工具、动态 R 脚本执行、产物与复核校验 |
 | `src/ui/` | SQLite 会话/工作区/账户存储、会话标题来源与自动命名（`session_title.py`）、确认流程、阶段生命周期、到期清理与占用管理 |
@@ -23,6 +23,7 @@
 | `web/src/` | `pages` 页面、`lib` 传输/契约/阶段门禁、`store` zustand、`components` 交互 |
 | `pubmed-etl/` | PubMed 下载、过滤、LLM 验证、导出 |
 | `client/` | 便携客户端启动、引导与打包脚本 |
+| `desktop/` | Tauri 2 Windows 壳：窗口、sidecar 进程、端口、宿主令牌与日志 |
 
 ## 边界规则
 
