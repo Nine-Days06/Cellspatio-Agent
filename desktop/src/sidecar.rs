@@ -139,10 +139,11 @@ impl SidecarManager {
         let tail = self.lines.clone();
         let token = self.spec.token.clone();
         let app_root = self.spec.app_root.clone();
+        let data_dir = self.spec.data_dir.clone();
         let path = self.spec.log_path.clone();
         thread::spawn(move || {
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                let line = redact_line(&line, &token, &app_root);
+                let line = redact_line(&line, &token, &app_root, &data_dir);
                 if let Ok(mut file) = log.lock() {
                     append_line(&mut file, &path, &line);
                 }
@@ -251,7 +252,7 @@ impl SidecarManager {
     }
 }
 
-fn redact_line(line: &str, token: &str, app_root: &Path) -> String {
+fn redact_line(line: &str, token: &str, app_root: &Path, data_dir: &Path) -> String {
     let mut text = if token.is_empty() {
         line.to_string()
     } else {
@@ -261,6 +262,15 @@ fn redact_line(line: &str, token: &str, app_root: &Path) -> String {
     if !root.is_empty() {
         text = text.replace(root.as_ref(), "<app>");
         text = text.replace(&root.replace('\\', "/"), "<app>");
+    }
+    let folders = [
+        data_dir.to_string_lossy().to_string(),
+        data_dir.to_string_lossy().replace('\\', "/"),
+    ];
+    for folder in folders {
+        if !folder.is_empty() {
+            text = text.replace(&folder, "<data>");
+        }
     }
     for marker in ["sk-", "xoxb-", "AIza"] {
         while let Some(start) = text.find(marker) {
@@ -424,10 +434,14 @@ mod tests {
     #[test]
     fn redacts_host_token_and_api_keys() {
         let text = redact_line(
-            r"token=abc123 key=sk-live-42 root=D:\Project\App\src",
+            r"token=abc123 key=sk-live-42 root=D:\Project\App\src data=D:\Project\Data\knowledge",
             "abc123",
             Path::new(r"D:\Project\App"),
+            Path::new(r"D:\Project\Data"),
         );
-        assert_eq!(text, "token=<token> key=<key> root=<app>\\src");
+        assert_eq!(
+            text,
+            "token=<token> key=<key> root=<app>\\src data=<data>\\knowledge"
+        );
     }
 }

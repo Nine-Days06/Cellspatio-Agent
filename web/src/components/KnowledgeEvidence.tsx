@@ -1,6 +1,7 @@
 import type { ChatKnowledgeResult } from '@/lib/types'
 import { dedupeEvidenceBySource, dedupeSources } from '@/lib/knowledge'
 import { cn } from '@/lib/utils'
+import { SaveAnswerButton } from './SaveAnswerButton'
 
 const SCOPE_LABEL: Record<NonNullable<ChatKnowledgeResult['scope']>, string> = {
   answer: '具体回答',
@@ -43,9 +44,15 @@ export function linkKnowledgeCitations(
 export function KnowledgeEvidence({
   data,
   messageId,
+  question,
+  answer,
+  projectId,
 }: {
   data: ChatKnowledgeResult
   messageId: number
+  question?: string
+  answer?: string
+  projectId?: string | null
 }) {
   const evidence =
     data.scope === 'exhaustive' && !data.source_id
@@ -59,7 +66,13 @@ export function KnowledgeEvidence({
     ? `${data.evidence_count ?? data.evidence.length} 条 / ${data.source_count ?? sources.length} 个来源`
     : `${data.evidence.length} 条`
   const summary = [
-    `文献证据（${countText}）`,
+    `${
+      data.corpus === 'local'
+        ? '本地资料'
+        : data.corpus === 'server'
+          ? '服务器文献库'
+          : '文献证据'
+    }（${countText}）`,
     data.scope ? SCOPE_LABEL[data.scope] : null,
     data.has_more ? '还有下一页' : null,
   ]
@@ -105,6 +118,11 @@ export function KnowledgeEvidence({
                 <span className="font-mono text-[11px] text-primary">[{item.evidence_id}]</span>
                 <span className="font-medium">{item.title || '证据'}</span>
                 {item.year && <span className="text-muted-foreground">{item.year}</span>}
+                {item.locator && (
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {item.locator}
+                  </span>
+                )}
                 {item.url && (
                   <a
                     href={item.url}
@@ -166,6 +184,15 @@ export function KnowledgeEvidence({
           </ul>
         </div>
       )}
+      <SaveAnswerButton
+        question={question}
+        answer={answer}
+        projectId={projectId}
+        citations={data.evidence.map((item) => ({
+          title: item.title,
+          evidence_id: item.evidence_id,
+        }))}
+      />
     </details>
   )
 }

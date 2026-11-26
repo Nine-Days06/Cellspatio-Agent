@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-export type Route = '/' | '/login' | '/workspace'
+export type Route = '/' | '/login' | '/workspace' | '/knowledge'
 
 const listeners = new Set<() => void>()
 

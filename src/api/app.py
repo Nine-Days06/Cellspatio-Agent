@@ -18,6 +18,7 @@ from src.api import (
     routes_clusters,
     routes_desktop,
     routes_input,
+    routes_knowledge,
     routes_markers,
     routes_meta,
     routes_pca,
@@ -83,7 +84,11 @@ def create_app(agent: Any) -> FastAPI:
             allow_headers=["Authorization", "Content-Type"],
         )
         app.include_router(routes_desktop.desktop_router)
+        app.include_router(routes_knowledge.local_router)
     app.state.agent = agent
+    app.state.knowledge_library = getattr(agent, "knowledge_library", None)
+    app.state.knowledge_settings_store = getattr(agent, "knowledge_settings_store", None)
+    app.state.server_knowledge_backend = getattr(agent, "server_knowledge_backend", None)
     app.state.login_limiter = LoginLimiter(window=15 * 60, max_attempts=5)
     app.state.store_factory = SessionStore
     recorder = getattr(getattr(agent, "workflow_manager", None), "workflow_recorder", None)
@@ -104,6 +109,7 @@ def create_app(agent: Any) -> FastAPI:
     app.include_router(routes_pca.router)
     app.include_router(routes_clusters.router)
     app.include_router(routes_markers.router)
+    app.include_router(routes_knowledge.server_router)
     app.include_router(routes_desktop.router)
     app.add_exception_handler(Exception, _unhandled_exception_handler)
     # router 必须先于 StaticFiles 挂载，否则 /api/* 会被 SPA 回退拦截

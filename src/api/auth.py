@@ -31,6 +31,7 @@ _SKIP_EXACT = {
     "/api/auth/logout",
     "/api/desktop/active-runs",
     "/api/desktop/shutdown",
+    "/api/knowledge/search",
 }
 
 

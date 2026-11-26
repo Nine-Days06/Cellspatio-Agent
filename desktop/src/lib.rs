@@ -193,7 +193,7 @@ fn reveal_path(state: State<DesktopState>, path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         std::process::Command::new("explorer")
-            .arg(format!("/select,{}", target.display()))
+            .arg(format!("/select,\"{}\"", target.display()))
             .spawn()
             .map(|_| ())
             .map_err(|error| error.to_string())
@@ -202,6 +202,34 @@ fn reveal_path(state: State<DesktopState>, path: String) -> Result<(), String> {
     {
         let _ = target;
         Err("仅支持 Windows".to_string())
+    }
+}
+
+fn knowledge_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new("CellSpatioKnowledge", "remote-token").map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_knowledge_token(token: String) -> Result<(), String> {
+    knowledge_entry()?
+        .set_password(&token)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn load_knowledge_token() -> Result<Option<String>, String> {
+    match knowledge_entry()?.get_password() {
+        Ok(token) => Ok(Some(token)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+fn clear_knowledge_token() -> Result<(), String> {
+    match knowledge_entry()?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -309,7 +337,10 @@ pub fn run() {
             pick_input,
             open_data_dir,
             open_logs,
-            reveal_path
+            reveal_path,
+            save_knowledge_token,
+            load_knowledge_token,
+            clear_knowledge_token
         ])
         .setup(|app| {
             let port = free_port().map_err(std::io::Error::other)?;

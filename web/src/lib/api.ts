@@ -18,6 +18,8 @@ import type {
   UsageSummary,
   WorkspaceResponse,
   LoginResponse,
+  KnowledgeLibraryView,
+  KnowledgeSettingsView,
 } from '@/lib/types'
 import { jsonHeaders, requestJson } from '@/lib/http'
 
@@ -234,4 +236,60 @@ export function fetchMarkerCandidates(source: MarkerSource, attemptId: string, o
 
 export function reviewMarkers(source: MarkerSource, attemptId: string, decision: 'accepted' | 'rejected', revision: number, reason: string): Promise<MarkerState> {
   return requestJson(`${markerPath(source)}/${encodeURIComponent(attemptId)}/review`, jsonInit('POST', { decision, revision, reason }))
+}
+
+export function fetchKnowledgeLibrary(): Promise<KnowledgeLibraryView> {
+  return requestJson('/api/knowledge/library')
+}
+
+export function importKnowledgeDocument(
+  file: File,
+  projectId?: string | null,
+): Promise<{ document: KnowledgeLibraryView['documents'][number] }> {
+  const form = new FormData()
+  form.append('file', file)
+  if (projectId) form.append('project_id', projectId)
+  return requestJson('/api/knowledge/library/import', { method: 'POST', body: form })
+}
+
+export function retryKnowledgeDocument(
+  docId: string,
+): Promise<{ document: KnowledgeLibraryView['documents'][number] }> {
+  return requestJson(`/api/knowledge/library/${encodeURIComponent(docId)}/retry`, { method: 'POST' })
+}
+
+export function deleteKnowledgeDocument(docId: string): Promise<{ deleted: string }> {
+  return requestJson(`/api/knowledge/library/${encodeURIComponent(docId)}`, { method: 'DELETE' })
+}
+
+export function clearKnowledgeLibrary(): Promise<{ ok: boolean }> {
+  return requestJson('/api/knowledge/library/clear', { method: 'POST' })
+}
+
+export function saveKnowledgeAnswer(body: {
+  question: string
+  answer: string
+  citations: { title?: string; evidence_id: string }[]
+  project_id?: string | null
+}): Promise<{ document: KnowledgeLibraryView['documents'][number] }> {
+  return requestJson('/api/knowledge/library/save-answer', jsonInit('POST', body))
+}
+
+export function fetchKnowledgeSettings(): Promise<KnowledgeSettingsView> {
+  return requestJson('/api/knowledge/settings')
+}
+
+export function updateKnowledgeSettings(body: {
+  backend: 'local' | 'remote' | 'off'
+  remote_url?: string
+  token?: string | null
+}): Promise<KnowledgeSettingsView> {
+  return requestJson('/api/knowledge/settings', jsonInit('PUT', body))
+}
+
+export function testKnowledgeRemote(
+  remoteUrl: string,
+  token: string,
+): Promise<{ ok: boolean; reason?: string; message: string }> {
+  return requestJson('/api/knowledge/settings/test', jsonInit('POST', { remote_url: remoteUrl, token }))
 }

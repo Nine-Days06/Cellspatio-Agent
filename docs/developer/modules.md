@@ -11,13 +11,13 @@
 | `src/control/` | Agent 运行时、工具路由、技能、工作流、WRROC、快照、KG 记忆 |
 | `src/analysis/` | 受控单细胞固定工具、动态 R 脚本执行、产物与复核校验 |
 | `src/ui/` | SQLite 会话/工作区/账户存储、会话标题来源与自动命名（`session_title.py`）、确认流程、阶段生命周期、到期清理与占用管理 |
-| `src/knowledge/` | LightRAG 封装、PG 存储、知识导入与问答、Ollama 运行时 |
+| `src/knowledge/` | LightRAG 封装、PG 存储、知识导入与问答、Ollama 运行时；桌面本地 SQLite/FTS5 库、后端切换与远程令牌 |
 | `src/evidence/` | 本地证据卡、公共证据治理、账号与远程客户端 |
 | `src/public_api/` | 独立公共证据 HTTP 服务与无构建静态页 |
 | `src/data/` | GEO/KEGG/UniProt/Reactome/HPA fetcher、基因映射、10x 校验 |
 | `src/skills/` | 技能 Base/Manifest/Registry/Loader 与热重载 |
 | `src/schemas/` | 工作流等共享数据结构 |
-| `src/cli/` | 记录、回放、证据治理、工作区清理与管理账户初始化命令 |
+| `src/cli/` | 记录、回放、证据治理、工作区清理、管理账户初始化与知识只读令牌命令 |
 | `src/reasoning.py` | 流式思考字段提取：统一识别供应商 delta 上的思考与正文 |
 | `src/stage_defs.py` | 阶段名、产物目录名、失败阶段的唯一来源 |
 | `web/src/` | `pages` 页面、`lib` 传输/契约/阶段门禁、`store` zustand、`components` 交互 |

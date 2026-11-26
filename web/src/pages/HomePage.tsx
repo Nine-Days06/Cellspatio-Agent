@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, FolderOpen, HardDrive, LogIn, Play } from 'lucide-react'
+import { ArrowRight, Database, FolderOpen, HardDrive, LogIn, Play } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -162,6 +162,12 @@ export function HomePage() {
             {busy === 'workspace' ? '正在打开…' : '工作区'}
             <ArrowRight />
           </Button>
+          {desktop && (
+            <Button size="lg" variant="ghost" onClick={() => navigate('/knowledge')}>
+              <Database />
+              本地知识库
+            </Button>
+          )}
         </div>
 
         {error && (
