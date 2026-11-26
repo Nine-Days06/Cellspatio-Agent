@@ -10,6 +10,9 @@ function jsonResponse(status: number, body: unknown): Response {
 
 beforeEach(() => {
   vi.restoreAllMocks()
+  delete window.__CELLSPATIO_HOST__
+  localStorage.clear()
+  document.body.innerHTML = ''
 })
 
 describe('requestJson', () => {
@@ -71,5 +74,49 @@ describe('requestResponse', () => {
   it('非 2xx 抛出 ApiError', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(404, { detail: '会话不存在' }))
     await expect(requestResponse('/api/chat')).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('桌面模式加 API base、Bearer 头并带 cookie', async () => {
+    window.__CELLSPATIO_HOST__ = {
+      apiBase: 'http://127.0.0.1:9123/',
+      token: 'secret-token',
+    }
+    const captured: { input: RequestInfo | URL; init?: RequestInit }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      captured.push({ input, init })
+      return jsonResponse(200, { ok: true })
+    })
+
+    await requestResponse('/api/sessions')
+
+    expect(String(captured[0]?.input)).toBe('http://127.0.0.1:9123/api/sessions')
+    const headers = new Headers(captured[0]?.init?.headers)
+    expect(headers.get('Authorization')).toBe('Bearer secret-token')
+    expect(captured[0]?.init?.credentials).toBe('include')
+  })
+
+  it('hosted 模式保持相对路径且不发凭证', async () => {
+    const captured: { input: RequestInfo | URL; init?: RequestInit }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      captured.push({ input, init })
+      return jsonResponse(200, { ok: true })
+    })
+
+    await requestResponse('/api/sessions')
+
+    expect(String(captured[0]?.input)).toBe('/api/sessions')
+    expect(new Headers(captured[0]?.init?.headers).get('Authorization')).toBeNull()
+    expect(captured[0]?.init?.credentials).toBeUndefined()
+  })
+
+  it('token 不进入页面文本或 localStorage', async () => {
+    window.__CELLSPATIO_HOST__ = { apiBase: 'http://127.0.0.1:9123', token: 'secret-token' }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, { ok: true }))
+
+    await requestJson('/api/sessions')
+
+    expect(document.body.textContent).not.toContain('secret-token')
+    expect(localStorage.length).toBe(0)
+    expect(document.cookie).not.toContain('secret-token')
   })
 })

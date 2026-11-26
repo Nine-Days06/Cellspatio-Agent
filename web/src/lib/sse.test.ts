@@ -47,9 +47,24 @@ function options(c: Capture, signal?: AbortSignal) {
 
 beforeEach(() => {
   vi.restoreAllMocks()
+  delete window.__CELLSPATIO_HOST__
 })
 
 describe('streamChat 帧解析', () => {
+  it('桌面模式通过 http 层带上 base 与 token', async () => {
+    window.__CELLSPATIO_HOST__ = { apiBase: 'http://127.0.0.1:9123', token: 'secret-token' }
+    const captured: { input: RequestInfo | URL; init?: RequestInit }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      captured.push({ input, init })
+      return sseResponse([frame({ type: 'done', message_id: 1 })])
+    })
+
+    await streamChat(options(capture()))
+
+    expect(String(captured[0]?.input)).toBe('http://127.0.0.1:9123/api/chat')
+    expect(new Headers(captured[0]?.init?.headers).get('Authorization')).toBe('Bearer secret-token')
+  })
+
   it('连续多帧按顺序分发，中文不乱码', async () => {
     const c = capture()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(

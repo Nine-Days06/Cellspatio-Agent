@@ -46,6 +46,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  delete window.__TAURI__
   window.history.replaceState({}, '', '/')
 })
 
@@ -109,5 +110,40 @@ describe('HomePage', () => {
 
     await waitFor(() => expect(window.location.pathname).toBe('/workspace'))
     expect(startNewWorkspaceMock).toHaveBeenCalled()
+  })
+
+  it('桌面模式显示数据目录并可重新选择', async () => {
+    const invoke = vi.fn().mockImplementation((command: string) => {
+      if (command === 'desktop_paths') {
+        return Promise.resolve({ dataDir: 'D:/研究 数据/cellspatio', logsDir: 'D:/研究 数据/logs' })
+      }
+      if (command === 'pick_data_dir') return Promise.resolve('D:/新 数据/cellspatio')
+      if (command === 'runtime_report') {
+        return Promise.resolve({
+          python: { path: 'D:/app/runtime/python/python.exe', present: true, version: 'Python 3.12.0' },
+          r: { path: null, present: false, seurat: null },
+          requirements: 'Python 3.12、R 4.6.1、Seurat 5.6.0',
+        })
+      }
+      if (command === 'diagnostics') return Promise.resolve('CellSpatio 0.1.0')
+      return Promise.resolve(undefined)
+    })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    window.__TAURI__ = { core: { invoke } }
+    render(<HomePage />)
+
+    expect(await screen.findByText('D:/研究 数据/cellspatio')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '选择' }))
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('pick_data_dir', undefined),
+    )
+    expect(await screen.findByText('D:/新 数据/cellspatio')).toBeInTheDocument()
+    expect(screen.getByText('数据目录已保存，重启应用后生效。')).toBeInTheDocument()
+    expect(screen.getByText(/未找到 R 运行时/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '复制诊断' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('CellSpatio 0.1.0'))
+    expect(screen.getByText('诊断信息已复制。')).toBeInTheDocument()
   })
 })

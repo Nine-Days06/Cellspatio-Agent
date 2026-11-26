@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,6 +16,7 @@ from src.api import (
     routes_auth,
     routes_chat,
     routes_clusters,
+    routes_desktop,
     routes_input,
     routes_markers,
     routes_meta,
@@ -25,6 +27,12 @@ from src.api import (
     routes_upload,
 )
 from src.api.auth import WorkspaceMiddleware
+from src.api.desktop import (
+    DesktopTokenMiddleware,
+    desktop_mode,
+    desktop_origins,
+    desktop_token,
+)
 from src.public_api.login_limiter import LoginLimiter
 from src.ui.analysis_roots import AnalysisRoots
 from src.ui.session_store import SessionStore
@@ -60,6 +68,21 @@ def create_app(agent: Any) -> FastAPI:
 
     app = FastAPI(title="CellSpatio API", lifespan=lifespan)
     app.add_middleware(WorkspaceMiddleware)
+    if desktop_mode():
+        token = desktop_token()
+        if not token:
+            logger.warning(
+                "desktop mode without %s: /api requests will be rejected", "CELLSPATIO_HOST_TOKEN"
+            )
+        app.add_middleware(DesktopTokenMiddleware, token=token)
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=desktop_origins(),
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
+        app.include_router(routes_desktop.desktop_router)
     app.state.agent = agent
     app.state.login_limiter = LoginLimiter(window=15 * 60, max_attempts=5)
     app.state.store_factory = SessionStore
@@ -81,6 +104,7 @@ def create_app(agent: Any) -> FastAPI:
     app.include_router(routes_pca.router)
     app.include_router(routes_clusters.router)
     app.include_router(routes_markers.router)
+    app.include_router(routes_desktop.router)
     app.add_exception_handler(Exception, _unhandled_exception_handler)
     # router 必须先于 StaticFiles 挂载，否则 /api/* 会被 SPA 回退拦截
     if _WEB_DIST.is_dir():

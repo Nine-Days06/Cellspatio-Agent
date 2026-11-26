@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from src.api.deps import get_store
+from src.api.desktop import desktop_mode
 from src.ui.session_store import SessionStore
 from src.ui.workspace_cleanup import MAX_WORKSPACE_BYTES, workspace_usage_bytes
 
@@ -24,7 +25,13 @@ ACCOUNT_TTL = timedelta(days=7)
 TOKEN_BYTES = 32
 
 _SKIP_PREFIXES = ("/assets/", "/favicon.ico", "/health")
-_SKIP_EXACT = {"/api/workspace/new", "/api/auth/login", "/api/auth/logout"}
+_SKIP_EXACT = {
+    "/api/workspace/new",
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/api/desktop/active-runs",
+    "/api/desktop/shutdown",
+}
 
 
 def _utcnow() -> datetime:
@@ -74,6 +81,8 @@ def _workspace_from_token(row: dict[str, Any]) -> dict[str, Any]:
 
 def _cookie_secure(request: Request) -> bool:
     """HTTPS 或 nginx 转发 HTTPS 时给 cookie 加 Secure。"""
+    if desktop_mode():
+        return True
     forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
     return request.url.scheme == "https" or forwarded == "https"
 
@@ -92,7 +101,7 @@ def _set_token_cookie(
         max_age=max_age,
         path="/",
         httponly=True,
-        samesite="lax",
+        samesite="none" if desktop_mode() else "lax",
         secure=_cookie_secure(request),
     )
 
@@ -112,7 +121,7 @@ def clear_account_cookie(response: Response, request: Request) -> None:
         ACCOUNT_COOKIE,
         path="/",
         httponly=True,
-        samesite="lax",
+        samesite="none" if desktop_mode() else "lax",
         secure=_cookie_secure(request),
     )
 

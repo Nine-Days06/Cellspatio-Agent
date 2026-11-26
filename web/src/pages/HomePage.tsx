@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { ArrowRight, FolderOpen, LogIn, Play } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ArrowRight, FolderOpen, HardDrive, LogIn, Play } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -11,12 +11,60 @@ import {
 } from '@/components/ui/dialog'
 import { ApiError, fetchWorkspace, listProjects, listSessions, logout, startNewWorkspace } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
+import { desktopInvoke, isDesktop } from '@/lib/host'
 import type { WorkspaceInfo } from '@/lib/types'
 
 export function HomePage() {
   const [busy, setBusy] = useState<'trial' | 'workspace' | null>(null)
   const [confirmTrial, setConfirmTrial] = useState<{ persistent: boolean } | null>(null)
   const [error, setError] = useState('')
+  const [desktopPaths, setDesktopPaths] = useState<{ dataDir: string; logsDir: string } | null>(null)
+  const [runtime, setRuntime] = useState<{
+    python: { path: string; present: boolean; version: string | null }
+    r: { path: string | null; present: boolean; seurat: string | null }
+    requirements: string
+  } | null>(null)
+  const [desktopNotice, setDesktopNotice] = useState('')
+  const [diagnosticNotice, setDiagnosticNotice] = useState('')
+  const desktop = isDesktop()
+
+  useEffect(() => {
+    if (!desktop) return
+    void desktopInvoke<{ dataDir: string; logsDir: string }>('desktop_paths')
+      .then(setDesktopPaths)
+      .catch((err: unknown) => setDesktopNotice(err instanceof Error ? err.message : '无法读取数据目录'))
+    void desktopInvoke<typeof runtime>('runtime_report').then(setRuntime).catch(() => {})
+  }, [desktop])
+
+  async function chooseDataDir() {
+    try {
+      const selected = await desktopInvoke<string | null>('pick_data_dir')
+      if (selected) {
+        setDesktopPaths((current) => (current ? { ...current, dataDir: selected } : current))
+        setDesktopNotice('数据目录已保存，重启应用后生效。')
+      }
+    } catch (err) {
+      setDesktopNotice(err instanceof Error ? err.message : '无法选择数据目录')
+    }
+  }
+
+  async function openDir(command: 'open_data_dir' | 'open_logs') {
+    try {
+      await desktopInvoke(command)
+    } catch (err) {
+      setDesktopNotice(err instanceof Error ? err.message : '无法打开目录')
+    }
+  }
+
+  async function copyDiagnostics() {
+    try {
+      const text = await desktopInvoke<string>('diagnostics')
+      await navigator.clipboard.writeText(text)
+      setDiagnosticNotice('诊断信息已复制。')
+    } catch (err) {
+      setDiagnosticNotice(err instanceof Error ? err.message : '无法复制诊断信息')
+    }
+  }
 
   async function currentWorkspace(): Promise<WorkspaceInfo | null> {
     try {
@@ -120,6 +168,45 @@ export function HomePage() {
           <p role="alert" className="mt-4 text-sm text-destructive">
             {error}
           </p>
+        )}
+
+        {desktopPaths && (
+          <section className="motion-home-step mt-8 rounded-xl border border-border bg-card/60 p-4 text-xs" data-motion-step="4">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <HardDrive className="size-4 text-primary" aria-hidden="true" />
+              <span className="font-medium text-foreground">数据目录</span>
+              <code className="max-w-full truncate text-muted-foreground" title={desktopPaths.dataDir}>
+                {desktopPaths.dataDir}
+              </code>
+              <Button type="button" size="sm" variant="outline" onClick={() => void chooseDataDir()}>
+                选择
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => void openDir('open_data_dir')}>
+                打开
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => void openDir('open_logs')}>
+                日志
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => void copyDiagnostics()}>
+                复制诊断
+              </Button>
+            </div>
+            {desktopNotice && <p className="mt-2 text-muted-foreground">{desktopNotice}</p>}
+            {diagnosticNotice && <p className="mt-2 text-muted-foreground">{diagnosticNotice}</p>}
+            {runtime?.python.version && (
+              <p className="mt-2 text-muted-foreground">
+                Python {runtime.python.version} · Seurat {runtime.r.seurat ?? '未安装'}
+              </p>
+            )}
+            {runtime && (!runtime.r.present || !runtime.r.seurat) && (
+              <p className="mt-2 text-destructive">
+                {runtime.r.present && !runtime.r.seurat
+                  ? 'R 中缺少 Seurat；请重新安装应用或修复 R 运行库。'
+                  : '未找到 R 运行时；请重新安装应用或设置 R_HOME。'}
+                要求：{runtime.requirements}。
+              </p>
+            )}
+          </section>
         )}
 
         <dl className="motion-home-step mt-12 grid gap-4 text-sm text-muted-foreground sm:grid-cols-3" data-motion-step="4">
