@@ -632,3 +632,20 @@ export interface KnowledgeSettingsView {
   remote_url: string
   has_token: boolean
 }
+
+export interface LlmPreset {
+  id: string
+  label: string
+  client: 'openai' | 'zhipuai'
+  base_url: string
+  models: string[]
+}
+
+export interface LlmSettingsView {
+  provider: string
+  model: string
+  base_url: string
+  onboarded: boolean
+  configured: boolean
+  presets: LlmPreset[]
+}

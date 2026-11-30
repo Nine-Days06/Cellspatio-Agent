@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Database, FolderOpen, HardDrive, LogIn, Play } from 'lucide-react'
+import { ArrowRight, Database, FolderOpen, HardDrive, LogIn, Play, Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -9,10 +9,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { ApiError, fetchWorkspace, listProjects, listSessions, logout, startNewWorkspace } from '@/lib/api'
+import {
+  ApiError,
+  fetchLlmSettings,
+  fetchWorkspace,
+  listProjects,
+  listSessions,
+  logout,
+  startNewWorkspace,
+} from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { desktopInvoke, isDesktop } from '@/lib/host'
-import type { WorkspaceInfo } from '@/lib/types'
+import { LlmSettingsForm } from '@/components/LlmSettingsForm'
+import { OnboardingWizard } from '@/components/OnboardingWizard'
+import type { LlmSettingsView, WorkspaceInfo } from '@/lib/types'
 
 export function HomePage() {
   const [busy, setBusy] = useState<'trial' | 'workspace' | null>(null)
@@ -26,6 +36,9 @@ export function HomePage() {
   } | null>(null)
   const [desktopNotice, setDesktopNotice] = useState('')
   const [diagnosticNotice, setDiagnosticNotice] = useState('')
+  const [llmView, setLlmView] = useState<LlmSettingsView | null>(null)
+  const [showLlm, setShowLlm] = useState(false)
+  const [showOnboarding, setShowOnboarding] = useState(false)
   const desktop = isDesktop()
 
   useEffect(() => {
@@ -34,6 +47,14 @@ export function HomePage() {
       .then(setDesktopPaths)
       .catch((err: unknown) => setDesktopNotice(err instanceof Error ? err.message : '无法读取数据目录'))
     void desktopInvoke<typeof runtime>('runtime_report').then(setRuntime).catch(() => {})
+    if (desktop) {
+      void fetchLlmSettings()
+        .then((view) => {
+          setLlmView(view)
+          if (!view.onboarded) setShowOnboarding(true)
+        })
+        .catch(() => {})
+    }
   }, [desktop])
 
   async function chooseDataDir() {
@@ -159,6 +180,10 @@ export function HomePage() {
                 <Database />
                 本地知识库
               </Button>
+              <Button size="lg" variant="ghost" onClick={() => setShowLlm(true)}>
+                <Settings />
+                模型设置
+              </Button>
             </>
           ) : (
             <>
@@ -182,6 +207,15 @@ export function HomePage() {
         {error && (
           <p role="alert" className="mt-4 text-sm text-destructive">
             {error}
+          </p>
+        )}
+
+        {desktop && llmView && !llmView.configured && (
+          <p role="alert" className="mt-4 text-sm text-destructive">
+            还没有可用的模型配置，回答会降级为关键词匹配。
+            <button type="button" className="ml-1 underline" onClick={() => setShowLlm(true)}>
+              现在配置
+            </button>
           </p>
         )}
 
@@ -258,6 +292,28 @@ export function HomePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={showLlm} onOpenChange={setShowLlm}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>模型设置</DialogTitle>
+            <DialogDescription>
+              选择供应商与模型并填入 API Key。保存后立即生效，无需重启。
+            </DialogDescription>
+          </DialogHeader>
+          <LlmSettingsForm onSaved={setLlmView} />
+        </DialogContent>
+      </Dialog>
+
+      {desktop && (
+        <OnboardingWizard
+          open={showOnboarding}
+          onClose={() => {
+            setShowOnboarding(false)
+            void fetchLlmSettings().then(setLlmView).catch(() => {})
+          }}
+        />
+      )}
     </main>
   )
 }

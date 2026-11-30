@@ -74,6 +74,15 @@ Windows 安装包和 Tauri 便携 ZIP 都复用 `dist/client/cellspatio`：
 - 日志超过 5 MiB 时轮换为 `desktop.log.1`。
 - 本地令牌只存在于 Rust 内存和注入脚本中，不写入磁盘、日志或 URL。
 - 知识库访问令牌在 Windows 凭据管理器，不随便携目录复制；换机后需要重新输入。
+- 模型配置在 `<data>/llm.json`（供应商、模型、BaseURL、是否完成引导），API Key 存
+  Windows 凭据管理器 `CellSpatioLLM/api-key`，由 Rust 注入子进程环境变量
+  `CELLSPATIO_LLM_API_KEY`，不写盘、不进日志；保存后 Key 同时留在进程内存，供同会话内
+  换供应商/模型复用，重启后从凭据库重新注入。
+- 首次启动引导依次选择模型、可选连接服务端知识库、完成；可跳过，跳过状态记在
+  `llm.json`，首页常驻“未配置模型”提示。hosted 不显示引导。
+- 保存模型后热切换 `intent_parser`、`agent_runtime`、`r_script_generator`、
+  `result_explainer`、`code_repairer` 的 client 与模型名，无需重启 sidecar。
+- 本地知识库在 `<data>/knowledge/`；旧版 `<data>/data/knowledge` 会在启动时迁到新位置。
 - 本地数据对话框支持原生目录/CSV 选择和拖拽路径；拖入文件会直接填入输入框。
 - “打开数据目录/日志”和“定位路径”只接受数据目录或日志目录内的路径。
 

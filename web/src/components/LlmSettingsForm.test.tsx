@@ -1,0 +1,48 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LlmSettingsForm } from '@/components/LlmSettingsForm'
+import { fetchLlmSettings, updateLlmSettings } from '@/lib/api'
+import { desktopInvoke } from '@/lib/host'
+
+const view = {
+  provider: 'zhipu',
+  model: 'glm-4-flash',
+  base_url: 'https://open.bigmodel.cn/api/paas/v4',
+  onboarded: true,
+  configured: true,
+  presets: [
+    { id: 'zhipu', label: '智谱', base_url: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-4-flash'] },
+    { id: 'deepseek', label: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', models: ['deepseek-chat'] },
+  ],
+}
+
+vi.mock('@/lib/api', () => ({
+  fetchLlmSettings: vi.fn(async () => view),
+  updateLlmSettings: vi.fn(async () => ({ ...view, provider: 'deepseek', model: 'deepseek-chat' })),
+  testLlmConnection: vi.fn(async () => ({ ok: true, error: '' })),
+}))
+vi.mock('@/lib/host', () => ({ isDesktop: () => true, desktopInvoke: vi.fn(async () => null) }))
+
+describe('LlmSettingsForm', () => {
+  afterEach(() => vi.clearAllMocks())
+
+  it('切换供应商后保存到凭据库并热切换', async () => {
+    render(<LlmSettingsForm />)
+    await waitFor(() => expect(fetchLlmSettings).toHaveBeenCalled())
+
+    fireEvent.change(screen.getByLabelText('供应商'), { target: { value: 'deepseek' } })
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-new' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存并切换' }))
+
+    await waitFor(() =>
+      expect(desktopInvoke).toHaveBeenCalledWith('save_llm_key', { key: 'sk-new' }),
+    )
+    expect(updateLlmSettings).toHaveBeenCalledWith({
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      base_url: 'https://api.deepseek.com/v1',
+      api_key: 'sk-new',
+    })
+    expect(await screen.findByText('模型已保存并立即生效')).toBeInTheDocument()
+  })
+})

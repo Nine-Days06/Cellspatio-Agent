@@ -8,7 +8,9 @@
 
 | 路径 | 职责 |
 |---|---|
-| `web/src/pages/HomePage.tsx` | 首页：hosted 为登录 / 试用 / 进入工作区；桌面单用户改为「开始使用」+「本地知识库」 |
+| `web/src/pages/HomePage.tsx` | 首页：hosted 为登录 / 试用 / 进入工作区；桌面单用户改为「开始使用」+「本地知识库」+「模型设置」，未配置模型时提示 |
+| `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；可跳过 |
+| `web/src/components/LlmSettingsForm.tsx` | 供应商预设 + 模型 + BaseURL + API Key，测试连接与清除 Key；桌面 Key 走凭据管理器 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
 | `web/src/pages/ChatPage.tsx` | 对话主页面 |
 | `web/src/pages/KnowledgePage.tsx` | 桌面本地知识库：文档统计/筛选/导入/重试/删除、清空确认、local/remote/off 设置 |

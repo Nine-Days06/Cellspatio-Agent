@@ -51,6 +51,7 @@ Copy-Tree (Join-Path $root "src") (Join-Path $app "src") @("__pycache__", "cells
 Copy-Tree (Join-Path $root "skills") (Join-Path $app "skills")
 Copy-Tree (Join-Path $root "knowledge_base_methods_cards") (Join-Path $app "knowledge_base_methods_cards")
 Copy-Tree (Join-Path $root "web\dist") (Join-Path $app "web\dist")
+Copy-Item -LiteralPath (Join-Path $root ".env.example") -Destination (Join-Path $app ".env.example") -Force
 Copy-Item (Join-Path $root "pyproject.toml"), (Join-Path $root "requirements.txt") $app -Force
 
 # 运行时常被复用；每次按 requirements.txt 同步，避免新增依赖没进包。

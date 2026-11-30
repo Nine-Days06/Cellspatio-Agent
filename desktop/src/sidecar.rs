@@ -59,6 +59,9 @@ impl LaunchSpec {
         if let Some(r_home) = &self.r_home {
             command.env("R_HOME", r_home);
         }
+        if let Some(key) = crate::llm_key() {
+            command.env("CELLSPATIO_LLM_API_KEY", key);
+        }
         #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
         command

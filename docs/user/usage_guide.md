@@ -3,7 +3,7 @@
 > **文档定位**：[README](../../README.md) 是项目概览，本指南是详细操作手册，面向实验生物学家
 > 与数据分析用户，覆盖安装、配置、Web 界面、数据获取、分析、知识问答、记录与限制。
 >
-> 最后核对日期：2026-11-30（本次更新 Tauri 桌面版安装包与便携 ZIP；Windows / Python 3.13 / R 4.6.1 / FastAPI + React）。
+> 最后核对日期：2026-11-30（本次更新 Tauri 桌面版安装包、便携 ZIP、首次启动引导与界面模型设置；Windows / Python 3.13 / R 4.6.1 / FastAPI + React）。
 
 ## 目录
 
@@ -152,6 +152,19 @@ OPENAI_API_KEY=your_key
 `LLM_PROVIDER` 是旧的兼容字段；同时存在时 `AGENT_LLM_PROVIDER` 优先。
 LLM 用于意图/工具路由、脚本生成与失败修复、知识库抽取和问答；受控单细胞的固定 QC/过滤/
 PCA/聚类/marker 不依赖 LLM 生成代码。
+
+### 3.1.1 桌面版在界面里配置模型
+
+桌面版首次启动会弹出引导：选择供应商与模型、填写 API Key、可选连接服务端知识库，之后
+随时可在首页「模型设置」里修改并热切换，不需要重启。内置的供应商预设包括 zhipu、
+deepseek、openai、moonshot、dashscope、siliconflow、minimax、openrouter、groq、
+together、fireworks、ollama 和 custom（自定义 BaseURL）。
+
+API Key 保存在 Windows 凭据管理器，不写入 `data/` 目录，复制便携文件夹不会带走 Key。
+「测试连接」会用当前配置发一次最小请求。
+
+桌面版只读 `<数据目录>/.env` 和安装目录下的 `.env`，不会向上读到源码仓库的 `.env`；
+便携包内附 `.env.example` 供参考。
 
 ### 3.2 知识库 embedding
 

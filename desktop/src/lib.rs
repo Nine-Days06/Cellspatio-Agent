@@ -252,6 +252,30 @@ fn clear_knowledge_token() -> Result<(), String> {
     }
 }
 
+fn llm_key_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new("CellSpatioLLM", "api-key").map_err(|error| error.to_string())
+}
+
+/// 读取已保存的模型 Key；sidecar 启动时以环境变量注入，不明文落盘。
+pub(crate) fn llm_key() -> Option<String> {
+    llm_key_entry().ok()?.get_password().ok()
+}
+
+#[tauri::command]
+fn save_llm_key(key: String) -> Result<(), String> {
+    llm_key_entry()?
+        .set_password(&key)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn clear_llm_key() -> Result<(), String> {
+    match llm_key_entry()?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn open_directory(path: &Path) -> Result<(), String> {
     if !path.is_dir() {
         return Err(format!("目录不存在：{}", path.display()));
@@ -370,7 +394,9 @@ pub fn run() {
             reveal_path,
             save_knowledge_token,
             load_knowledge_token,
-            clear_knowledge_token
+            clear_knowledge_token,
+            save_llm_key,
+            clear_llm_key
         ])
         .setup(|app| {
             let port = free_port().map_err(std::io::Error::other)?;

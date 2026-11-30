@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
+from src.config import data_root
 from src.knowledge import qa
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".csv"}
@@ -823,4 +824,4 @@ def default_library_path() -> Path:
     override = os.environ.get("CELLSPATIO_LOCAL_KB_DB", "").strip()
     if override:
         return Path(override)
-    return Path.cwd() / "data" / "knowledge" / "local_library.db"
+    return data_root() / "knowledge" / "local_library.db"

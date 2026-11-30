@@ -20,6 +20,7 @@ import type {
   LoginResponse,
   KnowledgeLibraryView,
   KnowledgeSettingsView,
+  LlmSettingsView,
 } from '@/lib/types'
 import { jsonHeaders, requestJson } from '@/lib/http'
 
@@ -292,4 +293,31 @@ export function testKnowledgeRemote(
   token: string,
 ): Promise<{ ok: boolean; reason?: string; message: string }> {
   return requestJson('/api/knowledge/settings/test', jsonInit('POST', { remote_url: remoteUrl, token }))
+}
+
+export function fetchLlmSettings(): Promise<LlmSettingsView> {
+  return requestJson('/api/llm/settings')
+}
+
+export function updateLlmSettings(body: {
+  provider: string
+  model: string
+  base_url: string
+  api_key?: string
+  onboarded?: boolean
+}): Promise<LlmSettingsView> {
+  return requestJson('/api/llm/settings', jsonInit('PUT', body))
+}
+
+export function testLlmConnection(body: {
+  provider: string
+  model: string
+  base_url: string
+  api_key: string
+}): Promise<{ ok: boolean; error: string }> {
+  return requestJson('/api/llm/test', jsonInit('POST', body))
+}
+
+export function clearLlmKey(): Promise<LlmSettingsView> {
+  return requestJson('/api/llm/clear-key', jsonInit('POST', {}))
 }

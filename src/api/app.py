@@ -19,6 +19,7 @@ from src.api import (
     routes_desktop,
     routes_input,
     routes_knowledge,
+    routes_llm,
     routes_markers,
     routes_meta,
     routes_pca,
@@ -86,9 +87,11 @@ def create_app(agent: Any) -> FastAPI:
         )
         app.include_router(routes_desktop.desktop_router)
         app.include_router(routes_knowledge.local_router)
+        app.include_router(routes_llm.router)
     app.state.agent = agent
     app.state.knowledge_library = getattr(agent, "knowledge_library", None)
     app.state.knowledge_settings_store = getattr(agent, "knowledge_settings_store", None)
+    app.state.llm_settings_store = getattr(agent, "llm_settings_store", None)
     app.state.server_knowledge_backend = getattr(agent, "server_knowledge_backend", None)
     app.state.login_limiter = LoginLimiter(window=15 * 60, max_attempts=5)
     app.state.store_factory = SessionStore
