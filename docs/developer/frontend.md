@@ -8,12 +8,12 @@
 
 | 路径 | 职责 |
 |---|---|
-| `web/src/pages/HomePage.tsx` | 首页：登录 / 试用 / 进入工作区；试用会先确认放弃现有临时数据 |
+| `web/src/pages/HomePage.tsx` | 首页：hosted 为登录 / 试用 / 进入工作区；桌面单用户改为「开始使用」+「本地知识库」 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
 | `web/src/pages/ChatPage.tsx` | 对话主页面 |
 | `web/src/pages/KnowledgePage.tsx` | 桌面本地知识库：文档统计/筛选/导入/重试/删除、清空确认、local/remote/off 设置 |
 | `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace`、`/knowledge` 切换与 popstate |
-| `web/src/components/UploadDialog.tsx` | 临时访客上传 CSV / 10x zip，前端只挡单文件 100 MB |
+| `web/src/components/UploadDialog.tsx` | 上传 CSV / 10x zip；hosted 前端只挡单文件 100 MB，桌面单用户不限 |
 | `web/src/components/` | 会话、确认卡、阶段复核、图表、Markdown 等交互组件 |
 | `web/src/components/ReasoningPanel.tsx` | 统一思考条：进行中指示、字数、预览、展开回看与耗时 |
 | `web/src/lib/http.ts` | JSON 与 SSE 共用的请求/错误解析层 |
@@ -39,6 +39,7 @@
   `tests/unit/test_confirm_contract.py`。
 - 切换会话/清空状态必须经过 store 的私有 reset，避免遗漏 abort 和复位。
 - 临时工作区 410 时 `ChatPage` 必须显示“新建临时空间”；不能依赖 `/api/sidebar` 成功返回。
+  桌面单用户（`isDesktop()`）不显示到期横幅、工作区摘要与账户退出，但仍显示上传入口。
 - 动效统一用 `web/src/index.css` 的 `--motion-*` 令牌与 `motion-*` 语义类，只动
   `opacity`/`transform`；组件不写内联动画，也不引运行时动画库。JS 里需要时长或
   reduced-motion 判断时用 `web/src/lib/motion.ts`（`MOTION_MS` / `prefersReducedMotion`），

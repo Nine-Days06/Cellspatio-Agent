@@ -36,6 +36,8 @@
 - 工作区身份只在 `src/api/auth.py` 的中间件解析；路由通过 `workspace_context()` 读，
   不自行读 cookie 或建临时工作区。访客上传入口是 `routes_upload.py`，管理账户仍走
   `routes_input.py` 的本地路径。
+- 桌面单用户（`CELLSPATIO_DESKTOP=1`）在中间件里直接挂唯一数据根（`kind=local`），
+  不建工作区、不做到期/配额；`AnalysisRoots` 以数据根为基、不再套 `data/` 子层。
 - 前端与后端的顶层键由契约测试交叉校验，改字段时两边一起改。
 
 ## 跨项目边界

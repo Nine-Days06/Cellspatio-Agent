@@ -145,28 +145,37 @@ export function HomePage() {
         </h1>
         <p className="motion-home-step mt-5 max-w-xl text-base leading-7 text-muted-foreground" data-motion-step="2">
           CellSpatio 面向单细胞与空间组学，把数据检查、受控分析阶段和证据记录放在同一个工作台里。
-          试用空间无需注册，24 小时后自动到期。
+          {desktop ? '数据与记录都保存在本机数据目录。' : '试用空间无需注册，24 小时后自动到期。'}
         </p>
 
         <div className="motion-home-step mt-9 flex flex-wrap gap-3" data-motion-step="3">
-          <Button size="lg" onClick={() => navigate('/login')}>
-            <LogIn />
-            登录
-          </Button>
-          <Button size="lg" variant="outline" disabled={busy !== null} onClick={() => void handleTrial()}>
-            <Play />
-            {busy === 'trial' ? '正在创建…' : '试用'}
-          </Button>
-          <Button size="lg" variant="ghost" disabled={busy !== null} onClick={() => void handleWorkspace()}>
-            <FolderOpen />
-            {busy === 'workspace' ? '正在打开…' : '工作区'}
-            <ArrowRight />
-          </Button>
-          {desktop && (
-            <Button size="lg" variant="ghost" onClick={() => navigate('/knowledge')}>
-              <Database />
-              本地知识库
-            </Button>
+          {desktop ? (
+            <>
+              <Button size="lg" onClick={() => navigate('/workspace')}>
+                <Play />
+                开始使用
+              </Button>
+              <Button size="lg" variant="ghost" onClick={() => navigate('/knowledge')}>
+                <Database />
+                本地知识库
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button size="lg" onClick={() => navigate('/login')}>
+                <LogIn />
+                登录
+              </Button>
+              <Button size="lg" variant="outline" disabled={busy !== null} onClick={() => void handleTrial()}>
+                <Play />
+                {busy === 'trial' ? '正在创建…' : '试用'}
+              </Button>
+              <Button size="lg" variant="ghost" disabled={busy !== null} onClick={() => void handleWorkspace()}>
+                <FolderOpen />
+                {busy === 'workspace' ? '正在打开…' : '工作区'}
+                <ArrowRight />
+              </Button>
+            </>
           )}
         </div>
 
@@ -222,7 +231,9 @@ export function HomePage() {
           </div>
           <div>
             <dt className="font-medium text-foreground">独立空间</dt>
-            <dd className="mt-1 leading-6">会话与项目按工作区隔离，互不可见。</dd>
+            <dd className="mt-1 leading-6">
+              {desktop ? '会话与项目都保存在这台电脑。' : '会话与项目按工作区隔离，互不可见。'}
+            </dd>
           </div>
           <div>
             <dt className="font-medium text-foreground">证据记录</dt>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRoute } from './lib/navigation'
-import { desktopHost, desktopInvoke } from './lib/host'
+import { desktopHost, desktopInvoke, isDesktop } from './lib/host'
 import { fetchKnowledgeSettings, updateKnowledgeSettings } from './lib/api'
 import { ChatPage } from './pages/ChatPage'
 import { DesktopStartup } from './pages/DesktopStartup'
@@ -54,7 +54,7 @@ export default function App() {
   }, [ready])
   if (!ready) return <DesktopStartup onReady={handleReady} />
   const page =
-    route === '/login'
+    route === '/login' && !isDesktop()
       ? <LoginPage />
       : route === '/workspace'
         ? <ChatPage />

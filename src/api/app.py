@@ -7,9 +7,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.api import (
@@ -67,9 +67,10 @@ def create_app(agent: Any) -> FastAPI:
         app.state.store_factory().stages.interrupt_all()
         yield
 
+    desktop = desktop_mode()
     app = FastAPI(title="CellSpatio API", lifespan=lifespan)
     app.add_middleware(WorkspaceMiddleware)
-    if desktop_mode():
+    if desktop:
         token = desktop_token()
         if not token:
             logger.warning(
@@ -97,9 +98,13 @@ def create_app(agent: Any) -> FastAPI:
     app.state.analysis_roots = AnalysisRoots(
         lambda: app.state.store_factory(),
         app.state.repo_root,
+        data_root=app.state.repo_root if desktop else None,
+        single_user=desktop,
     )
     app.include_router(routes_sessions.router)
-    app.include_router(routes_auth.router)
+    if not desktop:
+        # 桌面单用户没有登录/账号，hosted 才注册。
+        app.include_router(routes_auth.router)
     app.include_router(routes_projects.router)
     app.include_router(routes_chat.router)
     app.include_router(routes_meta.router)
@@ -109,17 +114,36 @@ def create_app(agent: Any) -> FastAPI:
     app.include_router(routes_pca.router)
     app.include_router(routes_clusters.router)
     app.include_router(routes_markers.router)
-    app.include_router(routes_knowledge.server_router)
+    if not desktop:
+        # hosted 的 Bearer 检索端点不暴露给桌面。
+        app.include_router(routes_knowledge.server_router)
     app.include_router(routes_desktop.router)
+    if desktop:
+        # 桌面单用户不暴露登录与 hosted 检索端点；显式 404，避免被 SPA StaticFiles 兜住。
+        @app.api_route(
+            "/api/auth/{rest:path}",
+            methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            include_in_schema=False,
+        )
+        @app.api_route(
+            "/api/knowledge/search",
+            methods=["GET", "POST"],
+            include_in_schema=False,
+        )
+        def desktop_removed_endpoint(rest: str = "") -> None:
+            raise HTTPException(404, "端点不存在")
+
     app.add_exception_handler(Exception, _unhandled_exception_handler)
     # router 必须先于 StaticFiles 挂载，否则 /api/* 会被 SPA 回退拦截
     if _WEB_DIST.is_dir():
         index = _WEB_DIST / "index.html"
 
-        @app.get("/login", include_in_schema=False)
-        @app.get("/workspace", include_in_schema=False)
-        def spa_index() -> FileResponse:
-            """前端路由直达时返回同一入口，由 App 按 pathname 渲染页面。"""
+        @app.get("/login", include_in_schema=False, response_model=None)
+        @app.get("/workspace", include_in_schema=False, response_model=None)
+        def spa_index() -> FileResponse | RedirectResponse:
+            """前端路由直达时返回同一入口；桌面没有登录/工作区页，回主界面。"""
+            if desktop:
+                return RedirectResponse("/")
             return FileResponse(index)
 
         app.mount("/", StaticFiles(directory=_WEB_DIST, html=True))

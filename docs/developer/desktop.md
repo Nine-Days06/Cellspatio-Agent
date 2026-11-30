@@ -8,6 +8,9 @@
 ## 运行契约
 
 - Rust 选取空闲的 `127.0.0.1` 端口，生成每次启动轮换的 `CELLSPATIO_HOST_TOKEN`。
+- 桌面是单用户本地应用：`WorkspaceMiddleware` 检测到 `CELLSPATIO_DESKTOP=1` 时直接挂唯一
+  数据根（`kind=local`），不创建访客工作区、不做 24 小时到期和 2GB 配额；`/api/workspace`
+  返回本地工作区，`/api/auth/login` 与 hosted 的 `/api/knowledge/search` 路由不注册。
 - Python 以 `CELLSPATIO_LOCAL=1`、`CELLSPATIO_DESKTOP=1`、`CELLSPATIO_NO_BROWSER=1`
   启动；`/health` 免令牌，其余 `/api/*` 必须带 `Authorization: Bearer <token>`。
 - `/api/desktop/shutdown` 与 `/api/desktop/active-runs` 只在桌面模式注册；hosted 构建
@@ -54,7 +57,7 @@ Windows 安装包和 Tauri 便携 ZIP 都复用 `dist/client/cellspatio`：
 - 原生菜单提供打开数据目录、查看日志、检查更新（当前版本未配置更新通道）、About 和退出；
   About 显示应用、Python、R 和 Seurat 版本；「退出」与关闭窗口共用活动分析确认。
 - Tauri 窗口状态插件保存窗口位置与大小；应用不发送遥测。
-- 启动页失败时提供「重试启动」「查看日志」；进入工作区后每 5 秒检查 sidecar，
+- 启动页失败时提供「重试启动」「查看日志」；进入主界面后每 5 秒检查 sidecar，
   服务丢失会回到启动页并给出错误与日志入口。
 
 ## 数据与日志
@@ -81,6 +84,7 @@ Windows 安装包和 Tauri 便携 ZIP 都复用 `dist/client/cellspatio`：
 ## 已知边界
 
 - 令牌只能阻止同机其他程序误访问；不能防御以同一 Windows 用户运行、主动读取进程内存的恶意程序。
-- 页面 `http://tauri.localhost` 与本地 API 跨源，桌面 cookie 使用 `SameSite=None; Secure`；
-  依赖 WebView 把 loopback 视为安全上下文，干净机需验证工作区 cookie 能持久保存。
-- v1 不包含 Axum/PyO3 重写，也不把上传限额、zip 解压等安全规则复制到 Rust。
+- 页面 `http://tauri.localhost` 与本地 API 跨源；桌面单用户不依赖工作区 cookie，跨源凭据
+  仍按 loopback 安全上下文处理，干净机需复验。
+- v1 不包含 Axum/PyO3 重写。桌面单用户不设单文件/单请求/累计上传配额，但 zip 解压成员数
+  上限与 zip-slip/符号链接校验仍保留在 Python 侧，不下沉到 Rust。

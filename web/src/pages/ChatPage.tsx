@@ -28,6 +28,7 @@ import {
   uploadInput,
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
+import { isDesktop } from '@/lib/host'
 import { confirmReducer, initialConfirmState, scriptStatusForAction } from '@/lib/confirmState'
 import { queryKeys, useMessages, useProjects, useSessions, useSidebar } from '@/lib/queries'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
@@ -415,11 +416,14 @@ export function ChatPage() {
   const kbStats = sidebarQuery.data?.kb_stats ?? DEFAULT_KB
   const env = sidebarQuery.data?.env ?? DEFAULT_ENV
   const workspace = sidebarQuery.data?.workspace
-  const workspaceExpired = Boolean(
-    workspace?.expired ||
-      workspace?.remaining_seconds === 0 ||
-      (sidebarQuery.error instanceof ApiError && sidebarQuery.error.status === 410),
-  )
+  const desktop = isDesktop()
+  const workspaceExpired =
+    !desktop &&
+    Boolean(
+      workspace?.expired ||
+        workspace?.remaining_seconds === 0 ||
+        (sidebarQuery.error instanceof ApiError && sidebarQuery.error.status === 410),
+    )
 
   async function handleNewTrial(): Promise<void> {
     await startNewWorkspace()
@@ -462,14 +466,14 @@ export function ChatPage() {
           <div className="min-w-0">
             <h1 className="truncate text-lg font-semibold tracking-tight md:text-xl" title={currentSession?.title}>{currentSession?.title ?? '新会话'}</h1>
             <p className="mt-1 text-xs text-muted-foreground">
-              {workspace ? `${workspaceSummary(workspace)} · ` : ''}
+              {workspace && !desktop ? `${workspaceSummary(workspace)} · ` : ''}
               {currentProject ? `${currentProject.label} · ` : ''}
               单细胞与时空组学分析记录{history.length > 0 && ` · ${history.length} 条记录`}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <span className="flex items-center gap-2 text-xs text-muted-foreground"><span aria-hidden="true" className={`size-1.5 rounded-full ${busy ? 'bg-primary' : 'bg-muted-foreground/50'}`} />{busy ? '正在执行' : '等待输入'}</span>
-            {workspace?.principal_kind === 'account' && (
+            {!desktop && workspace?.principal_kind === 'account' && (
               <button
                 type="button"
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -487,7 +491,7 @@ export function ChatPage() {
                 defaultPath={currentProject?.root_path ?? ''}
               />
             )}
-            {workspace?.kind === 'ephemeral' && <UploadDialog onSubmit={handleUpload} />}
+            {(workspace?.kind === 'ephemeral' || desktop) && <UploadDialog onSubmit={handleUpload} />}
             <ThemeToggle />
             <button
               type="button"

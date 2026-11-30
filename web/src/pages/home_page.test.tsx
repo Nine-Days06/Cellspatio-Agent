@@ -146,4 +146,15 @@ describe('HomePage', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('CellSpatio 0.1.0'))
     expect(screen.getByText('诊断信息已复制。')).toBeInTheDocument()
   })
+
+  it('桌面模式隐藏登录/试用/工作区，显示开始使用与本地知识库', async () => {
+    window.__TAURI__ = { core: { invoke: vi.fn().mockResolvedValue(undefined) } }
+    render(<HomePage />)
+
+    expect(await screen.findByRole('button', { name: '开始使用' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '本地知识库' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '试用' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /工作区/ })).not.toBeInTheDocument()
+  })
 })

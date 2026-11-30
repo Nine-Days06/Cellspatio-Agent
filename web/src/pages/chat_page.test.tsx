@@ -222,9 +222,41 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  delete window.__TAURI__
 })
 
 describe('ChatPage 本地输入', () => {
+  it('桌面模式不显示到期横幅与退出，仍提供上传入口', async () => {
+    const sid = nextSid()
+    window.__TAURI__ = { core: { invoke: vi.fn().mockResolvedValue(undefined) } }
+    fetchSidebarMock.mockResolvedValue({
+      kb_stats: { initialized: true },
+      env: {
+        rscript: 'C:/R/Rscript.exe',
+        kb_path: './knowledge_base',
+        kb_ok: true,
+        ollama: { state: 'ready', managed: false, detail: '' },
+      },
+      soft_warn: false,
+      workspace: {
+        id: null,
+        kind: 'local',
+        label: '',
+        status: 'active',
+        root_path: 'D:/data',
+        principal_kind: 'local',
+        expired: false,
+        remaining_seconds: 0,
+      },
+    })
+
+    await renderReady(sid)
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/临时体验空间/)).toBeNull()
+    expect(screen.getByRole('button', { name: '上传数据' })).toBeInTheDocument()
+  })
+
   it('临时工作区 410 时显示新建入口，而不是空白工作台', async () => {
     const sid = nextSid()
     fetchSidebarMock.mockRejectedValue(new ApiError(410, '临时工作区已到期'))
