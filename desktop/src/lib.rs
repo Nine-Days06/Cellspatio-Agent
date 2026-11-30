@@ -2,6 +2,7 @@ mod prefs;
 mod sidecar;
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -14,6 +15,8 @@ use sidecar::{
 };
 use tauri::menu::MenuBuilder;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+const PORTABLE_MARKER: &str = "portable.flag";
 
 pub struct DesktopState {
     manager: Arc<SidecarManager>,
@@ -127,7 +130,22 @@ async fn diagnostics(state: State<'_, DesktopState>) -> Result<String, String> {
     .map_err(|error| error.to_string())
 }
 
-fn prefs_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+fn portable_root_from(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    dir.join(PORTABLE_MARKER)
+        .is_file()
+        .then(|| dir.to_path_buf())
+}
+
+fn portable_root() -> Option<PathBuf> {
+    portable_root_from(&std::env::current_exe().ok()?)
+}
+
+/// 便携模式的偏好文件也放在便携目录内，安装版仍使用系统配置目录。
+fn prefs_path(app: &tauri::AppHandle, portable: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(root) = portable {
+        return Ok(root.join("data").join("desktop.json"));
+    }
     app.path()
         .app_config_dir()
         .map(|path| path.join("desktop.json"))
@@ -138,7 +156,8 @@ fn save_data_dir(app: &tauri::AppHandle, path: PathBuf) -> Result<(), String> {
     let prefs = Prefs {
         data_dir: Some(path),
     };
-    write_prefs(&prefs_path(app)?, &prefs).map_err(|error| error.to_string())
+    write_prefs(&prefs_path(app, portable_root().as_deref())?, &prefs)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -253,6 +272,7 @@ fn open_directory(path: &Path) -> Result<(), String> {
 }
 
 fn resolve_spec(app: &tauri::AppHandle, port: u16, token: String) -> Result<LaunchSpec, String> {
+    let portable = portable_root();
     let resource_dir = app.path().resource_dir().ok();
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -276,15 +296,18 @@ fn resolve_spec(app: &tauri::AppHandle, port: u16, token: String) -> Result<Laun
         .or_else(|| find_python(&candidates))
         .or_else(|| candidates.into_iter().next())
         .ok_or_else(|| "缺少 Python 运行时".to_string())?;
-    let stored = prefs_path(app)
+    let stored = prefs_path(app, portable.as_deref())
         .ok()
         .map(|path| read_prefs(&path).data_dir)
         .flatten();
-    let default_data_dir = app
-        .path()
-        .app_local_data_dir()
-        .map(|path| path.join("data"))
-        .map_err(|error| error.to_string())?;
+    let default_data_dir = match &portable {
+        Some(root) => root.join("data"),
+        None => app
+            .path()
+            .app_local_data_dir()
+            .map(|path| path.join("data"))
+            .map_err(|error| error.to_string())?,
+    };
     let data_dir = resolve_data_dir(
         std::env::var_os("CELLSPATIO_HOME").map(PathBuf::from),
         stored,
@@ -317,15 +340,22 @@ fn bridge_script(port: u16, token: &str) -> String {
 }
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    let portable = portable_root();
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
         }))
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_dialog::init());
+    // 窗口状态插件固定写系统配置目录；便携模式不加载，避免在文件夹外留状态。
+    let builder = if portable.is_some() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_window_state::Builder::default().build())
+    };
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             sidecar_status,
             restart_sidecar,
@@ -400,9 +430,12 @@ pub fn run() {
                     _ => {}
                 }
             });
+            let webview_data = manager.data_dir().join("webview");
+            fs::create_dir_all(&webview_data).map_err(std::io::Error::other)?;
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("CellSpatio")
                 .inner_size(1280.0, 860.0)
+                .data_directory(webview_data)
                 .initialization_script(bridge_script(port, &token))
                 .build()?;
             if manager.spec().python.is_file() {
@@ -538,6 +571,17 @@ mod tests {
             .iter()
             .any(|path| path.ends_with("runtime/python/python.exe")));
         assert!(candidates.iter().any(|path| path.starts_with("resource")));
+    }
+
+    #[test]
+    fn portable_root_requires_marker_next_to_exe() {
+        let root = std::env::temp_dir().join(format!("cellspatio-portable-{}", std::process::id()));
+        let exe = root.join("CellSpatio.exe");
+        fs::create_dir_all(&root).unwrap();
+        assert_eq!(portable_root_from(&exe), None);
+        fs::write(root.join(PORTABLE_MARKER), b"").unwrap();
+        assert_eq!(portable_root_from(&exe), Some(root.clone()));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

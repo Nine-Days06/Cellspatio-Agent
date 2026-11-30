@@ -29,16 +29,22 @@ $env:RUSTUP_HOME='D:\Rust\rustup'
 开发模式按 `desktop/tauri.conf.json` 的 `devUrl` 加载 `web` 的 Vite 页面；
 生产构建先执行 `npm --prefix web run build`，再加载 `web/dist`。
 
-Windows 安装包复用 `dist/client/cellspatio`：
+Windows 安装包和 Tauri 便携 ZIP 都复用 `dist/client/cellspatio`：
 
 ```powershell
 .\desktop\package.ps1
 ```
 
+脚本每次都会先跑 `npm --prefix web run build`，再把仓库源码镜像进
+`dist/client/cellspatio/app`，并按 `requirements.txt` 用 `uv` 同步便携运行时；
+`-SkipPortable` 只跳过 `client/build.ps1`，不再复用旧 `app/`。
+
 `bundle.resources` 把便携目录的 `app/` 与 `runtime/` 映射到安装包
 `resources/app` 与 `resources/runtime`；NSIS 默认按当前用户安装，不需要管理员权限。
 生成的安装包在 `D:\Rust\target\cellspatio\release\bundle\nsis\`。
-当前构建产物为 `CellSpatio_0.1.0_x64-setup.exe`（约 252 MB），干净机安装验收仍待 08。
+便携 ZIP 在 `dist\desktop\CellSpatio-portable.zip`，解压后的目录带 `portable.flag`；
+便携模式把数据、偏好和 WebView 数据都放在 exe 旁的 `data/`。
+当前构建产物为 `CellSpatio_0.1.0_x64-setup.exe`（约 254 MB），干净机安装验收仍待 08。
 安装包内 Python 为 3.13.18；运行时要求为 Python 3.13、R 4.6.1、Seurat 5.6.0。
 
 ## 诊断与 Windows 集成
@@ -53,11 +59,18 @@ Windows 安装包复用 `dist/client/cellspatio`：
 
 ## 数据与日志
 
-- 默认数据目录是 Tauri 的 `app_local_data_dir()/data`；设置 `CELLSPATIO_HOME` 可覆盖。
-- 首页可选择数据目录，选择结果写入 Tauri 配置目录的 `desktop.json`，重启应用后生效。
+- 安装版默认数据目录是 `%LOCALAPPDATA%\cellspatio\data`；设置 `CELLSPATIO_HOME` 可覆盖。
+- 便携版在 exe 旁有 `portable.flag` 时，默认数据目录是 `<便携目录>\data`。
+- 安装版的偏好文件在 `%APPDATA%\cellspatio\desktop.json`；便携版在 `data\desktop.json`。
+- `app.appDirectoriesOverride` 把 config/data/localData/cache/log 全部指向 `cellspatio`，安装版
+  不再落到旧 `tech.instabox.cellspatio` 目录；bundle identifier 仍是
+  `tech.instabox.cellspatio`，改它会换掉 NSIS 注册项和单实例互斥名，需单独决策。
+- 首页可选择数据目录，选择结果写入上面的 `desktop.json`，重启应用后生效。
 - 会话数据库在 `<data>/.cellspatio/sessions.db`，日志在 `<data>/logs/desktop.log`。
+- WebView2 数据在 `<data>/webview`；便携模式不加载窗口状态插件，避免写系统目录。
 - 日志超过 5 MiB 时轮换为 `desktop.log.1`。
 - 本地令牌只存在于 Rust 内存和注入脚本中，不写入磁盘、日志或 URL。
+- 知识库访问令牌在 Windows 凭据管理器，不随便携目录复制；换机后需要重新输入。
 - 本地数据对话框支持原生目录/CSV 选择和拖拽路径；拖入文件会直接填入输入框。
 - “打开数据目录/日志”和“定位路径”只接受数据目录或日志目录内的路径。
 

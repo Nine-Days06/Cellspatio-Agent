@@ -26,6 +26,8 @@
 |---|---|---|
 | **在线安装包** | 已有 Python/R 环境 | 解压后运行 `bootstrap.ps1`，再运行 `launch.cmd` |
 | **内置运行时包** | 不想安装 Python/R | 解压后直接运行 `launch.cmd` |
+| **Tauri 便携 ZIP** | 想要独立窗口、数据留在包内 | 解压后双击 `CellSpatio.exe` |
+| **Tauri 安装包** | 想要开始菜单与卸载 | 运行 `CellSpatio_0.1.0_x64-setup.exe` |
 
 1. 解压到用户可写目录，不要放在 `Program Files`。
 2. 在线安装包先运行 `bootstrap.ps1`；内置运行时包跳过这一步。

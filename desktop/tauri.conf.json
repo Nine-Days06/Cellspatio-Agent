@@ -10,6 +10,13 @@
     "frontendDist": "../web/dist"
   },
   "app": {
+    "appDirectoriesOverride": {
+      "cache": "$LOCALDATA/cellspatio/cache",
+      "config": "$CONFIG/cellspatio",
+      "data": "$DATA/cellspatio",
+      "localData": "$LOCALDATA/cellspatio",
+      "log": "$LOCALDATA/cellspatio/logs"
+    },
     "withGlobalTauri": true,
     "windows": [],
     "security": {
