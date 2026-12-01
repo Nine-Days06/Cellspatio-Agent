@@ -70,16 +70,25 @@ fn runtime_snapshot(spec: LaunchSpec) -> serde_json::Value {
     let python_ok = spec.python.is_file();
     let r_home = spec.r_home.as_ref();
     let rscript = r_home.map(|home| home.join("bin").join("Rscript.exe"));
+    // 与 sidecar 用同一个 tmp：部分机器系统 TMP 下 R 会启动崩溃，导致误报 Seurat 缺失。
+    let r_tmp = spec.data_dir.join("tmp");
+    let _ = fs::create_dir_all(&r_tmp);
     let python_version = python_ok
         .then(|| command_text(hidden_command(&spec.python).arg("--version")))
         .flatten()
         .map(|text| text.trim_start_matches("Python ").to_string());
     let seurat_version = rscript.as_ref().and_then(|path| {
         path.is_file().then(|| {
-            command_text(
-                hidden_command(path).args(["-e", "cat(as.character(packageVersion('Seurat')))"]),
-            )
-            .filter(|text| text.chars().next().is_some_and(|ch| ch.is_ascii_digit()))
+            let mut command = hidden_command(path);
+            command
+                .args(["-e", "cat(as.character(packageVersion('Seurat')))"])
+                .env("TEMP", &r_tmp)
+                .env("TMP", &r_tmp);
+            if let Some(home) = r_home {
+                command.env("R_HOME", home);
+            }
+            command_text(&mut command)
+                .filter(|text| text.chars().next().is_some_and(|ch| ch.is_ascii_digit()))
         })?
     });
     json!({
