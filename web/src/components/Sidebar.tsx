@@ -395,17 +395,17 @@ export function Sidebar({
             onSelect(session.id)
             closeMobile()
           }}
-          className={`min-w-0 flex-1 rounded-lg px-3 py-3 text-left text-sm ${
+          className={`min-h-11 min-w-0 flex-1 rounded-[4px] px-2 py-1.5 text-left text-[12px] md:min-h-0 ${
             session.id === activeId
               ? 'session-selected bg-accent text-accent-foreground'
-              : 'text-foreground hover:bg-card/60'
+              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
           }`}
         >
-          <span className="line-clamp-2 break-words font-medium">
+          <span className="flex items-center gap-1 truncate font-medium">
             {session.pinned && <Pin className="mr-1 inline size-3" aria-hidden="true" />}
             {session.title}
           </span>
-          <span className="mt-1 block text-xs text-muted-foreground">
+          <span className="mt-0.5 block text-[10px] text-muted-foreground">
             {session.message_count} 条记录
           </span>
         </button>
@@ -413,7 +413,7 @@ export function Sidebar({
           type="button"
           aria-label={`更多 ${session.title}`}
           onClick={() => openSession(session)}
-          className="min-h-11 min-w-11 rounded-lg p-2 text-muted-foreground hover:bg-muted md:min-h-0 md:min-w-0 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100"
+          className="grid size-11 shrink-0 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted md:size-7 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100"
         >
           <MoreHorizontal className="size-4" aria-hidden="true" />
         </button>
@@ -424,7 +424,7 @@ export function Sidebar({
             setDeleteError(null)
             setPendingDelete(session)
           }}
-          className="min-h-11 min-w-11 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-destructive md:min-h-0 md:min-w-0 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100"
+          className="grid size-11 shrink-0 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted hover:text-destructive md:size-7 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100"
         >
           <Trash2 className="size-4" aria-hidden="true" />
         </button>
@@ -436,57 +436,57 @@ export function Sidebar({
 
   const navigation = (
     <>
-      <div className="px-5 pb-4 pt-6">
-        <span className="text-2xl font-semibold tracking-tight">
-          CellSpatio<span className="text-primary" aria-hidden="true">.</span>
-        </span>
-        <p className="mt-1 mb-5 text-xs text-muted-foreground">单细胞与时空组学工作台</p>
-        <Button
-          className="min-h-10 w-full justify-start"
-          variant="default"
-          aria-label="新建会话"
-          onClick={() => void handleCreate(null)}
-        >
-          <Plus className="size-4" aria-hidden="true" />
-          新建会话
-        </Button>
-        <Button
-          className="mt-2 min-h-10 w-full justify-start"
-          variant="outline"
-          aria-label="新建项目"
-          onClick={() => {
-            setActionError(null)
-            setNewProjectOpen(true)
-          }}
-        >
-          <FolderPlus className="size-4" aria-hidden="true" />
-          新建项目
-        </Button>
-        <label className="mt-4 flex items-center gap-2 rounded-lg border border-border bg-card/70 px-3 focus-within:ring-2 focus-within:ring-ring">
-          <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <div className="px-3 pb-2 pt-3">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] text-muted-foreground">项目与会话</span>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              aria-label="新建会话"
+              onClick={() => void handleCreate(null)}
+              className="grid size-11 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted hover:text-foreground md:size-7"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="新建项目"
+              onClick={() => {
+                setActionError(null)
+                setNewProjectOpen(true)
+              }}
+              className="grid size-11 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted hover:text-foreground md:size-7"
+            >
+              <FolderPlus className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label={showArchived ? '隐藏已归档' : '显示已归档'}
+              aria-pressed={showArchived}
+              onClick={() => setShowArchived((value) => !value)}
+              className="grid size-11 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted hover:text-foreground md:size-7"
+            >
+              <Archive className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <label className="mt-2 flex h-11 items-center gap-2 rounded-[4px] border border-border bg-background px-2 focus-within:ring-2 focus-within:ring-ring md:h-7">
+          <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
             aria-label="搜索会话"
             placeholder="搜索会话"
             type="search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="min-h-11 min-w-0 w-full bg-transparent text-sm outline-none focus-visible:outline-none"
+            className="h-full min-w-0 w-full bg-transparent text-[12px] outline-none focus-visible:outline-none"
           />
         </label>
-        <button
-          type="button"
-          onClick={() => setShowArchived((value) => !value)}
-          className="mt-2 flex min-h-9 w-full items-center gap-2 rounded-lg px-3 text-xs text-muted-foreground hover:bg-card/60"
-        >
-          <Archive className="size-4" aria-hidden="true" />
-          {showArchived ? '隐藏已归档' : '显示已归档'}
-        </button>
       </div>
 
       {createError && <p className="px-3 py-2 text-xs text-destructive">{createError}</p>}
 
-      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3" aria-label="会话列表">
-        <p className="px-3 pb-2 text-xs text-muted-foreground">
+      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" aria-label="会话列表">
+        <p className="px-2 pb-1.5 pt-1 text-[10.5px] text-muted-foreground">
           {searchMode ? `搜索结果 ${activeSessions.length}` : `会话记录 ${activeSessions.length}`}
         </p>
         {loading && <p className="px-2 py-1 text-xs text-muted-foreground">加载中…</p>}
@@ -521,7 +521,7 @@ export function Sidebar({
                     type="button"
                     aria-expanded={!collapsed}
                     onClick={() => toggleProject(project.id)}
-                    className="flex min-h-11 min-w-0 flex-1 items-center gap-1 rounded-lg px-2 text-left text-sm font-medium hover:bg-card/60"
+                    className="flex min-h-7 min-w-0 flex-1 items-center gap-1 rounded-[4px] px-2 text-left text-[12px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <ChevronDown
                       className={cn(
@@ -531,7 +531,7 @@ export function Sidebar({
                       aria-hidden="true"
                     />
                     <span className="truncate">{project.label}</span>
-                    <span className="ml-auto text-xs text-muted-foreground">
+                    <span className="ml-auto text-[10px] text-muted-foreground">
                       {project.session_count}
                     </span>
                   </button>
@@ -539,7 +539,7 @@ export function Sidebar({
                     type="button"
                     aria-label={`在 ${project.label} 新建会话`}
                     onClick={() => void handleCreate(project.id)}
-                    className="min-h-11 min-w-11 rounded-lg p-2 text-muted-foreground hover:bg-muted"
+                    className="grid size-7 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted"
                   >
                     <Plus className="size-4" aria-hidden="true" />
                   </button>
@@ -547,7 +547,7 @@ export function Sidebar({
                     type="button"
                     aria-label={`项目操作 ${project.label}`}
                     onClick={() => openProject(project)}
-                    className="min-h-11 min-w-11 rounded-lg p-2 text-muted-foreground hover:bg-muted"
+                    className="grid size-7 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted"
                   >
                     <MoreHorizontal className="size-4" aria-hidden="true" />
                   </button>
@@ -883,8 +883,8 @@ export function Sidebar({
         {navigation}
       </aside>
       <Dialog open={mobileOpen} onOpenChange={handleMobileOpenChange}>
-        <div className="workspace-sidebar flex shrink-0 items-center justify-between border-b border-border px-5 py-1 md:hidden">
-          <span className="font-semibold">CellSpatio</span>
+        <div className="workspace-sidebar flex shrink-0 items-center justify-between border-b border-border px-3 py-1 md:hidden">
+          <span className="text-[11px] text-muted-foreground">项目与会话</span>
           <DialogTrigger render={<Button variant="ghost" className="min-h-11" />}>
             <Menu aria-hidden="true" />会话
           </DialogTrigger>

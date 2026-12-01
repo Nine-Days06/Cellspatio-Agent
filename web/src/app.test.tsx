@@ -1,9 +1,20 @@
-import { render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
+import { LAST_SESSION_KEY } from '@/lib/resume'
+
+const listSessionsMock = vi.fn()
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return { ...actual, listSessions: (...args: unknown[]) => listSessionsMock(...args) }
+})
+vi.mock('@/pages/ChatPage', () => ({ ChatPage: () => <div>chat-page</div> }))
 
 afterEach(() => {
   window.history.pushState({}, '', '/')
+  localStorage.removeItem(LAST_SESSION_KEY)
+  delete window.__TAURI__
+  listSessionsMock.mockReset()
 })
 
 describe('App 页面容器', () => {
@@ -12,10 +23,10 @@ describe('App 页面容器', () => {
     render(<App />)
 
     expect(
-      screen.getByRole('heading', { name: '从单细胞数据到可复核的分析记录' }),
+      screen.getByRole('heading', { name: '继续你的分析' }),
     ).toBeInTheDocument()
     expect(document.querySelector('.motion-page')).toContainElement(
-      screen.getByRole('heading', { name: '从单细胞数据到可复核的分析记录' }),
+      screen.getByRole('heading', { name: '继续你的分析' }),
     )
   })
 
@@ -27,5 +38,26 @@ describe('App 页面容器', () => {
     expect(document.querySelector('.motion-page')).toContainElement(
       screen.getByRole('heading', { name: '登录管理账户' }),
     )
+  })
+
+  it('桌面启动恢复到仍存在的上次会话', async () => {
+    window.__TAURI__ = { core: { invoke: vi.fn().mockResolvedValue(null) } }
+    localStorage.setItem(LAST_SESSION_KEY, 's1')
+    listSessionsMock.mockResolvedValue({
+      sessions: [{
+        id: 's1',
+        title: '上次会话',
+        title_source: 'explicit',
+        updated_at: '2026-12-01T00:00:00Z',
+        message_count: 1,
+        project_id: null,
+        pinned: false,
+        archived_at: null,
+      }],
+    })
+    window.history.pushState({}, '', '/')
+    render(<App />)
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace'))
+    expect(screen.getByText('chat-page')).toBeInTheDocument()
   })
 })

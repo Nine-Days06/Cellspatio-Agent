@@ -53,7 +53,7 @@ afterEach(() => {
 describe('HomePage', () => {
   it('renders the project introduction and three entries', () => {
     render(<HomePage />)
-    expect(screen.getByText(/从单细胞数据到可复核的分析记录/)).toBeInTheDocument()
+    expect(screen.getByText(/继续你的分析/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '登录' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '试用' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /工作区/ })).toBeInTheDocument()

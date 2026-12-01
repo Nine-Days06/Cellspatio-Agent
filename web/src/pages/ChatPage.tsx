@@ -11,12 +11,12 @@
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Home, LogOut, Square } from 'lucide-react'
+import { ArrowUp, LogOut, Square } from 'lucide-react'
+import { AppRail, AppTitleBar, StatusBar } from '@/components/AppChrome'
 import { ConfirmCard } from '@/components/ConfirmCard'
 import { LocalInputDialog } from '@/components/LocalInputDialog'
 import { MessageList } from '@/components/MessageList'
 import { Sidebar } from '@/components/Sidebar'
-import { ThemeToggle } from '@/components/ThemeToggle'
 import { UploadDialog } from '@/components/UploadDialog'
 import {
   ApiError,
@@ -29,6 +29,7 @@ import {
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { isDesktop } from '@/lib/host'
+import { pickResumeSession, readLastSession, rememberSession } from '@/lib/resume'
 import { confirmReducer, initialConfirmState, scriptStatusForAction } from '@/lib/confirmState'
 import { queryKeys, useMessages, useProjects, useSessions, useSidebar } from '@/lib/queries'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
@@ -118,13 +119,20 @@ export function ChatPage() {
     // 项目未返回前无法判断哪些会话属于归档项目，等下一次 effect
     if (!projectsQuery.data) return
     const archived = collectArchivedProjectIds(projectsQuery.data.projects)
-    const first = sessionsQuery.data?.sessions.find((session) =>
-      isActiveSession(session, archived),
-    )
+    const all = sessionsQuery.data?.sessions ?? []
+    const saved = pickResumeSession(all, readLastSession())
+    const first =
+      (saved && isActiveSession(saved, archived) ? saved : null) ??
+      all.find((session) => isActiveSession(session, archived))
     if (!first) return
     autoSelectedRef.current = true
     if (!useChatStore.getState().sessionId) setSession(first.id, [])
   }, [sessionsQuery.data, projectsQuery.data, setSession])
+
+  // 桌面端记住最后打开的会话，供下次启动直接续上。
+  useEffect(() => {
+    if (sessionId) rememberSession(sessionId)
+  }, [sessionId])
 
   // 会话激活边界：同一次激活只接纳一份历史；切回缓存会话时允许重新 hydrate。
   useEffect(() => {
@@ -432,7 +440,15 @@ export function ChatPage() {
   }
 
   return (
-    <div className="workspace flex h-dvh flex-col overflow-hidden bg-background text-foreground md:flex-row">
+    <div className="workspace flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+      <AppTitleBar
+        project={currentProject?.label}
+        session={currentSession?.title ?? '新会话'}
+        state={busy ? '正在执行' : '等待输入'}
+        stateTone={busy ? 'warn' : 'idle'}
+      />
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <AppRail active="workspace" />
       <Sidebar
         sessions={sessions}
         projects={projects}
@@ -462,17 +478,15 @@ export function ChatPage() {
             </button>
           </div>
         )}
-        <header className="workspace-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-4 md:px-9">
+        <header className="workspace-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-2.5 md:px-7">
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-semibold tracking-tight md:text-xl" title={currentSession?.title}>{currentSession?.title ?? '新会话'}</h1>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="text-[11px] text-muted-foreground">
               {workspace && !desktop ? `${workspaceSummary(workspace)} · ` : ''}
               {currentProject ? `${currentProject.label} · ` : ''}
               单细胞与时空组学分析记录{history.length > 0 && ` · ${history.length} 条记录`}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <span className="flex items-center gap-2 text-xs text-muted-foreground"><span aria-hidden="true" className={`size-1.5 rounded-full ${busy ? 'bg-primary' : 'bg-muted-foreground/50'}`} />{busy ? '正在执行' : '等待输入'}</span>
             {!desktop && workspace?.principal_kind === 'account' && (
               <button
                 type="button"
@@ -492,15 +506,6 @@ export function ChatPage() {
               />
             )}
             {(workspace?.kind === 'ephemeral' || desktop) && <UploadDialog onSubmit={handleUpload} />}
-            <ThemeToggle />
-            <button
-              type="button"
-              aria-label="返回主页"
-              className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-              onClick={() => navigate('/')}
-            >
-              <Home className="size-4" />
-            </button>
           </div>
         </header>
         <MessageList
@@ -594,6 +599,15 @@ export function ChatPage() {
           </div>
         </div>
       </main>
+      </div>
+      <StatusBar
+        items={[
+          { ok: kbStats.initialized, label: `知识库 ${kbStats.initialized ? '已初始化' : '未初始化'}` },
+          { ok: Boolean(env.rscript), label: `Rscript ${env.rscript ? '可用' : '缺失'}` },
+          { label: desktop ? '本地模式' : workspace ? workspaceSummary(workspace).split('·')[0].trim() : '服务端' },
+        ]}
+        right="v0.1.0"
+      />
     </div>
   )
 }

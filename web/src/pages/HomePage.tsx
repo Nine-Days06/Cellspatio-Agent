@@ -153,23 +153,18 @@ export function HomePage() {
   }
 
   return (
-    <main className="home-page relative flex min-h-dvh items-center justify-center overflow-hidden bg-background px-6 py-12 text-foreground">
-      <div className="pointer-events-none absolute inset-0" aria-hidden="true">
-        <div className="absolute -top-40 right-[-10rem] size-[34rem] rounded-full bg-accent/70 blur-3xl" />
-        <div className="absolute -bottom-52 left-[-8rem] size-[30rem] rounded-full bg-muted/80 blur-3xl" />
-      </div>
-
+    <main className="home-page relative flex min-h-dvh items-start justify-center overflow-hidden bg-background px-6 py-14 text-foreground md:py-20">
       <section className="relative w-full max-w-3xl">
-        <p className="motion-home-step text-xs font-medium tracking-[0.24em] text-primary" data-motion-step="1">CELLSPATIO</p>
-        <h1 className="motion-home-step mt-5 max-w-2xl text-4xl leading-tight font-semibold tracking-tight md:text-5xl" data-motion-step="1">
-          从单细胞数据到可复核的分析记录
+        <p className="text-[11px] text-muted-foreground">CELLSPATIO · 单细胞与空间组学工作台</p>
+        <h1 className="mt-3 max-w-2xl text-2xl leading-tight font-semibold tracking-tight md:text-3xl">
+          继续你的分析
         </h1>
-        <p className="motion-home-step mt-5 max-w-xl text-base leading-7 text-muted-foreground" data-motion-step="2">
-          CellSpatio 面向单细胞与空间组学，把数据检查、受控分析阶段和证据记录放在同一个工作台里。
+        <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">
+          数据检查、受控分析阶段与证据记录都在同一个工作台里。
           {desktop ? '数据与记录都保存在本机数据目录。' : '试用空间无需注册，24 小时后自动到期。'}
         </p>
 
-        <div className="motion-home-step mt-9 flex flex-wrap gap-3" data-motion-step="3">
+        <div className="mt-9 flex flex-wrap gap-3">
           {desktop ? (
             <>
               <Button size="lg" onClick={() => navigate('/workspace')}>
@@ -220,7 +215,7 @@ export function HomePage() {
         )}
 
         {desktopPaths && (
-          <section className="motion-home-step mt-8 rounded-xl border border-border bg-card/60 p-4 text-xs" data-motion-step="4">
+          <section className="mt-8 rounded-md border border-border bg-card p-3 text-[11px]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <HardDrive className="size-4 text-primary" aria-hidden="true" />
               <span className="font-medium text-foreground">数据目录</span>
@@ -250,7 +245,7 @@ export function HomePage() {
             {runtime && (!runtime.r.present || !runtime.r.seurat) && (
               <p className="mt-2 text-destructive">
                 {runtime.r.present && !runtime.r.seurat
-                  ? 'R 中缺少 Seurat；请重新安装应用或修复 R 运行库。'
+                  ? '已找到 R，但读取不到 Seurat 版本；请确认安装包完整，或查看日志。'
                   : '未找到 R 运行时；请重新安装应用或设置 R_HOME。'}
                 要求：{runtime.requirements}。
               </p>
@@ -258,7 +253,7 @@ export function HomePage() {
           </section>
         )}
 
-        <dl className="motion-home-step mt-12 grid gap-4 text-sm text-muted-foreground sm:grid-cols-3" data-motion-step="4">
+        <dl className="mt-8 grid gap-4 border-t border-border pt-6 text-xs text-muted-foreground sm:grid-cols-3">
           <div>
             <dt className="font-medium text-foreground">受控阶段</dt>
             <dd className="mt-1 leading-6">QC、PCA、聚类与 marker 逐阶段审阅。</dd>

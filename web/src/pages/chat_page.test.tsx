@@ -200,6 +200,7 @@ beforeEach(() => {
   registerLocalInputMock.mockReset()
   streamChatMock.mockReset()
   fetchMock.mockReset()
+  localStorage.removeItem('cellspatio.lastSession')
   // 默认挂起流：模拟「进行中不返回」的长任务，用于约束 2/3 断言
   streamChatMock.mockImplementation(() => new Promise<void>(() => {}))
   listSessionsMock.mockResolvedValue({ sessions: [] })
@@ -217,6 +218,20 @@ beforeEach(() => {
   fetchMock.mockImplementation(routeFetch)
   payloads.clear()
   vi.stubGlobal('fetch', fetchMock)
+})
+
+it('优先打开上次会话', async () => {
+  const saved = nextSid()
+  const other = nextSid()
+  seedMessages(saved, [makeMsg(saved)])
+  listSessionsMock.mockResolvedValue({ sessions: [makeSummary(other), makeSummary(saved)] })
+  localStorage.setItem('cellspatio.lastSession', saved)
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ChatPage />
+    </QueryClientProvider>,
+  )
+  await waitFor(() => expect(useChatStore.getState().sessionId).toBe(saved))
 })
 
 afterEach(() => {

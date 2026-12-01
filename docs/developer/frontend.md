@@ -8,11 +8,12 @@
 
 | 路径 | 职责 |
 |---|---|
-| `web/src/pages/HomePage.tsx` | 首页：hosted 为登录 / 试用 / 进入工作区；桌面单用户改为「开始使用」+「本地知识库」+「模型设置」，未配置模型时提示 |
+| `web/src/pages/HomePage.tsx` | 启动器式首页：hosted 为登录 / 试用 / 进入工作区；桌面为「开始使用」+「本地知识库」+「模型设置」，未配置模型时提示 |
 | `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；可跳过 |
 | `web/src/components/LlmSettingsForm.tsx` | 供应商预设 + 模型 + BaseURL + API Key，测试连接与清除 Key；桌面 Key 走凭据管理器 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
-| `web/src/pages/ChatPage.tsx` | 对话主页面 |
+| `web/src/pages/ChatPage.tsx` | 工作台：标题栏 + 图标栏 + 项目树 + 记录流 + 状态栏；桌面优先恢复上次会话 |
+| `web/src/components/AppChrome.tsx` | 共享外壳：`AppTitleBar` / `AppRail` / `StatusBar` |
 | `web/src/pages/KnowledgePage.tsx` | 桌面本地知识库：文档统计/筛选/导入/重试/删除、清空确认、local/remote/off 设置 |
 | `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace`、`/knowledge` 切换与 popstate |
 | `web/src/components/UploadDialog.tsx` | 上传 CSV / 10x zip；hosted 前端只挡单文件 100 MB，桌面单用户不限 |
@@ -42,6 +43,8 @@
 - 切换会话/清空状态必须经过 store 的私有 reset，避免遗漏 abort 和复位。
 - 临时工作区 410 时 `ChatPage` 必须显示“新建临时空间”；不能依赖 `/api/sidebar` 成功返回。
   桌面单用户（`isDesktop()`）不显示到期横幅、工作区摘要与账户退出，但仍显示上传入口。
+- 桌面启动恢复只认 `cellspatio.lastSession`（仅 `window.__TAURI__` 存在时写入）；会话已删除或归档时回落到首个活动会话，不阻塞进入工作台。
+- 外壳只负责标题、导航与状态展示；页面状态（会话、运行态、证据）由页面传入，不在 `AppChrome` 里另行请求。
 - 动效统一用 `web/src/index.css` 的 `--motion-*` 令牌与 `motion-*` 语义类，只动
   `opacity`/`transform`；组件不写内联动画，也不引运行时动画库。JS 里需要时长或
   reduced-motion 判断时用 `web/src/lib/motion.ts`（`MOTION_MS` / `prefersReducedMotion`），

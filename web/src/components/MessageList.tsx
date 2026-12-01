@@ -52,7 +52,7 @@ function hasContent(message: WireMessage): boolean {
   return (message.results?.charts?.length ?? 0) > 0 || Boolean(message.pending_script) || Boolean(message.results?.qc_artifacts) || Boolean(message.results?.knowledge_qa) || Boolean(message.results?.knowledge_evidence?.evidence?.length) || Boolean(message.results?.knowledge_evidence?.sources?.length)
 }
 
-function Bubble({
+function MessageRow({
   role,
   children,
   entering,
@@ -63,13 +63,13 @@ function Bubble({
   entering?: boolean
 }) {
   return (
-    <div className={cn('flex', role === 'user' && 'justify-end')} data-motion-enter={entering ? '' : undefined}>
+    <div className="flex" data-motion-enter={entering ? '' : undefined}>
       <div
         className={cn(
           'min-w-0',
           entering && 'motion-enter-up',
           role === 'user'
-            ? 'user-message max-w-[90%] rounded-2xl rounded-br-sm px-4 py-3 text-foreground'
+            ? 'w-full border-l-2 border-border py-0.5 pl-3 text-foreground'
             : 'w-full text-foreground',
         )}
       >
@@ -135,7 +135,7 @@ export function MessageList({
       knowledge.claims.length === 0
     const fresh = historyReady && message.role === 'user' && message.id < 0
     return (
-      <Bubble
+      <MessageRow
         key={`${message.id}-${message.seq}`}
         role={message.role}
         entering={fresh}
@@ -207,16 +207,19 @@ export function MessageList({
             )}
           </>
         ) : (
-          <div className="whitespace-pre-wrap text-sm">{message.content}</div>
+          <div>
+            <div className="mb-1 text-[10px] text-muted-foreground">你</div>
+            <div className="whitespace-pre-wrap text-[13px] text-muted-foreground">{message.content}</div>
+          </div>
         )}
-      </Bubble>
+      </MessageRow>
     )
   })
   /** 消息已接管本轮思考/正文后，活动气泡必须让位，避免同 key 并存与完成态误报「思考中」。 */
   const ownedByMessage = reasoning.messageId !== null && messages.some((m) => m.id === reasoning.messageId)
   if (!ownedByMessage && (draft.length > 0 || liveReasoning || (busy && !hideStatus))) {
     bubbles.push(
-      <Bubble key={LIVE_KEY} role="assistant" entering>
+      <MessageRow key={LIVE_KEY} role="assistant" entering>
         {liveReasoning && (
           <ReasoningPanel
             text={reasoning.text}
@@ -245,7 +248,7 @@ export function MessageList({
             )}
           </div>
         )}
-      </Bubble>,
+      </MessageRow>,
     )
   }
 

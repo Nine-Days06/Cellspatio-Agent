@@ -1,38 +1,38 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   color-scheme: light;
-  --background: #f6f8fa;
-  --foreground: #203543;
+  --background: #f3f5f4;
+  --foreground: #17201e;
   --card: #ffffff;
-  --card-foreground: #203543;
+  --card-foreground: #17201e;
   --popover: #ffffff;
-  --popover-foreground: #203543;
-  --muted: #e8eff3;
-  --muted-foreground: #586d7a;
-  --primary: #176b71;
+  --popover-foreground: #17201e;
+  --muted: #e9edeb;
+  --muted-foreground: #5c6a66;
+  --primary: #145c4e;
   --primary-foreground: #ffffff;
-  --secondary: #e8eff3;
-  --secondary-foreground: #203543;
-  --accent: #dcebed;
-  --accent-foreground: #176b71;
-  --destructive: #dc2626;
+  --secondary: #e9edeb;
+  --secondary-foreground: #17201e;
+  --accent: #e3eee9;
+  --accent-foreground: #145c4e;
+  --destructive: #a33a32;
   --destructive-foreground: #ffffff;
-  --border: #d5e0e6;
-  --input: #d5e0e6;
-  --ring: #176b71;
-  --review: #93651e;
-  --review-surface: #fffbeb;
-  --sidebar-start: #e7eef2;
-  --sidebar-end: #eef3f6;
-  --user-message: #e4eef1;
-  --user-message-border: #d8e6eb;
-  --radius: 0.625rem;
+  --border: #d5dcd9;
+  --input: #d5dcd9;
+  --ring: #145c4e;
+  --review: #a65a18;
+  --review-surface: #fdf6ec;
+  --radius: 0.5rem;
   --workspace-gutter: clamp(1.25rem, 3vw, 2.25rem);
   /* 动效语言：基础档位 + spec 场景预算表里的三个高频时长。 */
   --motion-fast: 120ms;
@@ -49,34 +49,32 @@
 
 .dark {
   color-scheme: dark;
-  --background: #13232d;
-  --foreground: #e4edf2;
-  --card: #1b2f3a;
-  --card-foreground: #e4edf2;
-  --popover: #1b2f3a;
-  --popover-foreground: #e4edf2;
-  --muted: #253e4a;
-  --muted-foreground: #a5bac6;
-  --primary: #81c9cc;
-  --primary-foreground: #102a32;
-  --secondary: #243d49;
-  --secondary-foreground: #e4edf2;
-  --accent: #25454f;
-  --accent-foreground: #9cdbdd;
-  --destructive: #ff9292;
+  --background: #111614;
+  --foreground: #e6ede9;
+  --card: #18201d;
+  --card-foreground: #e6ede9;
+  --popover: #18201d;
+  --popover-foreground: #e6ede9;
+  --muted: #232c28;
+  --muted-foreground: #94a39e;
+  --primary: #6fbfa8;
+  --primary-foreground: #0f1a16;
+  --secondary: #232c28;
+  --secondary-foreground: #e6ede9;
+  --accent: #1d2f2a;
+  --accent-foreground: #9bd9c6;
+  --destructive: #d4786f;
   --destructive-foreground: #ffffff;
-  --border: #385361;
-  --input: #385361;
-  --ring: #81c9cc;
-  --review: #e4ba72;
-  --review-surface: #3a3020;
-  --sidebar-start: #182d38;
-  --sidebar-end: #1d3440;
-  --user-message: #25404c;
-  --user-message-border: #385763;
+  --border: #2c3733;
+  --input: #2c3733;
+  --ring: #6fbfa8;
+  --review: #d08a4a;
+  --review-surface: #2b2419;
 }
 
 @theme inline {
+  --font-sans: "IBM Plex Sans", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -111,12 +109,12 @@ body,
 body {
   background-color: var(--background);
   color: var(--foreground);
-  font-family: "Geist Variable", "Microsoft YaHei", sans-serif;
+  font-family: var(--font-sans);
 }
 
-.workspace { background-image: radial-gradient(ellipse at top right, color-mix(in srgb, var(--muted) 40%, transparent), transparent 65%); }
-.workspace-sidebar { background: linear-gradient(165deg, var(--sidebar-start) 0%, var(--sidebar-end) 100%); }
-.workspace-header { background: color-mix(in srgb, var(--background) 90%, transparent); }
+.workspace { background-image: none; }
+.workspace-sidebar { background: var(--card); }
+.workspace-header { background: var(--background); }
 .session-selected { position: relative; }
 /* 选中指示条：120ms 纵向展开，绝对定位不参与布局。 */
 .session-selected::before {
@@ -129,12 +127,11 @@ body {
   animation: session-bar-in var(--motion-fast) var(--motion-ease-enter) backwards;
 }
 @keyframes session-bar-in { from { scale: 1 0; } }
-.user-message { background: var(--user-message); border: 1px solid var(--user-message-border); }
 .record-scroll { scrollbar-gutter: stable; overscroll-behavior: contain; }
 .workspace-start { animation: motion-fade-in var(--motion-page) var(--motion-ease-enter) backwards; }
 .starter-row { padding-inline: 0.5rem; }
-.composer { background: linear-gradient(transparent, var(--background) 1rem); padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
-.composer-shell { box-shadow: 0 3px 18px #20354308; }
+.composer { background: var(--background); padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+.composer-shell { box-shadow: none; }
 .composer-shell:focus-within { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
 .composer-input { max-height: 9rem; overflow-y: auto; }
 .confirm-dock { scrollbar-gutter: stable; overscroll-behavior: contain; }
@@ -143,7 +140,6 @@ body {
 /* 语义动效类：组件只挂类名，不写内联动画；时长全部来自上面的场景令牌。 */
 .motion-page { animation: motion-page-in var(--motion-page) var(--motion-ease-enter) backwards; }
 .motion-enter-up { animation: motion-enter-up var(--motion-enter) var(--motion-ease-enter) backwards; }
-.motion-home-step { animation: motion-enter-up var(--motion-base) var(--motion-ease-enter) backwards; }
 .motion-fade { animation: motion-fade-in var(--motion-enter) var(--motion-ease) backwards; }
 .motion-fade-fast { animation: motion-fade-in var(--motion-hint) var(--motion-ease) backwards; }
 .motion-swap { animation: motion-fade-in var(--motion-fast) var(--motion-ease) backwards; }
@@ -204,10 +200,6 @@ html.theme-transition body {
 @keyframes motion-shimmer { from { translate: -100% 0; } to { translate: 100% 0; } }
 @keyframes drawer-in { from { translate: -100% 0; } }
 @keyframes drawer-out { to { translate: -100% 0; } }
-
-.motion-home-step[data-motion-step="2"] { animation-delay: 40ms; }
-.motion-home-step[data-motion-step="3"] { animation-delay: 80ms; }
-.motion-home-step[data-motion-step="4"] { animation-delay: 120ms; }
 
 @layer base {
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
