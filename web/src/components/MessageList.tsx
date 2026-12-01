@@ -45,6 +45,10 @@ export interface MessageListProps {
   onRetry?: () => void
   onQcRecorded?: () => void
   onStarter?: (prompt: string) => void
+  /** 选中证据片段；与右侧检查器共用。 */
+  onSelectEvidence?: (messageId: number, evidenceId: string) => void
+  /** 片段滚入视口；检查器跟随正文。 */
+  onEvidenceInView?: (messageId: number, evidenceId: string) => void
 }
 
 /** 图表、QC 证据或待确认脚本卡片存在时，不用空消息兜底。 */
@@ -94,6 +98,8 @@ export function MessageList({
   onRetry,
   onQcRecorded,
   onStarter,
+  onSelectEvidence,
+  onEvidenceInView,
 }: MessageListProps) {
   const endRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -196,6 +202,8 @@ export function MessageList({
                 question={question}
                 answer={message.content}
                 projectId={projectId}
+                onSelectEvidence={onSelectEvidence}
+                onEvidenceInView={onEvidenceInView}
               />
             )}
             {(!knowledge || knowledgeEmpty) && !empty && (

@@ -154,6 +154,14 @@ export function Sidebar({
     setMobileOpen(true)
   }
 
+  useEffect(() => {
+    const focusProjects = () => {
+      if (window.matchMedia('(max-width: 1359px)').matches) setMobileOpen(true)
+    }
+    window.addEventListener('cellspatio:focus-projects', focusProjects)
+    return () => window.removeEventListener('cellspatio:focus-projects', focusProjects)
+  }, [])
+
   const {
     query,
     activeSessions,
@@ -879,7 +887,11 @@ export function Sidebar({
   return (
     <>
       {renameDialog}
-      <aside className="workspace-sidebar hidden w-[17rem] shrink-0 flex-col border-r border-border md:flex">
+      <aside
+        id="pane-projects"
+        tabIndex={-1}
+        className="workspace-sidebar hidden w-[17rem] shrink-0 flex-col border-r border-border outline-none min-[1360px]:flex"
+      >
         {navigation}
       </aside>
       <Dialog open={mobileOpen} onOpenChange={handleMobileOpenChange}>

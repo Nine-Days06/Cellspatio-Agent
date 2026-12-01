@@ -9,11 +9,17 @@
  * - busy 只由 endTurn / failTurn / onEnd 关闭；停止按钮与 Esc 只置 abort，
  *   文案不承诺瞬时取消（约束 3）。
  */
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, LogOut, Square } from 'lucide-react'
 import { AppRail, AppTitleBar, StatusBar } from '@/components/AppChrome'
+import { StageSpine } from '@/components/StageSpine'
 import { ConfirmCard } from '@/components/ConfirmCard'
+import {
+  EvidenceInspector,
+  type EvidenceSelection,
+  type InspectorEvidence,
+} from '@/components/EvidenceInspector'
 import { LocalInputDialog } from '@/components/LocalInputDialog'
 import { MessageList } from '@/components/MessageList'
 import { Sidebar } from '@/components/Sidebar'
@@ -22,6 +28,7 @@ import {
   ApiError,
   confirmAction,
   createSession,
+  fetchStatus,
   logout,
   registerLocalInput,
   startNewWorkspace,
@@ -29,9 +36,18 @@ import {
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { isDesktop } from '@/lib/host'
+import type { StatusSnapshot } from '@/lib/types'
 import { pickResumeSession, readLastSession, rememberSession } from '@/lib/resume'
+import { useLastError } from '@/lib/errorLog'
 import { confirmReducer, initialConfirmState, scriptStatusForAction } from '@/lib/confirmState'
-import { queryKeys, useMessages, useProjects, useSessions, useSidebar } from '@/lib/queries'
+import {
+  queryKeys,
+  useMessages,
+  useProjects,
+  useSessions,
+  useSidebar,
+  useStages,
+} from '@/lib/queries'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
 import {
   collectArchivedProjectIds,
@@ -104,11 +120,83 @@ export function ChatPage() {
   const projectsQuery = useProjects()
   const messagesQuery = useMessages(sessionId)
   const sidebarQuery = useSidebar(sessionId ?? undefined)
+  const stagesQuery = useStages(sessionId)
   const queryClient = useQueryClient()
   const sessions = sessionsQuery.data?.sessions ?? []
   const projects = projectsQuery.data?.projects ?? []
   const currentSession = sessions.find((s) => s.id === sessionId)
   const currentProject = projects.find((p) => p.id === currentSession?.project_id)
+  const [selectedStage, setSelectedStage] = useState<string | null>(null)
+  const [evidenceSelection, setEvidenceSelection] = useState<EvidenceSelection | null>(null)
+  const [evidencePinned, setEvidencePinned] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [telemetry, setTelemetry] = useState<StatusSnapshot | null>(null)
+  const [offline, setOffline] = useState(() => !navigator.onLine)
+  const lastError = useLastError()
+
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    const load = () =>
+      void fetchStatus()
+        .then((value) => {
+          if (!cancelled) setTelemetry(value)
+        })
+        .catch(() => undefined)
+    load()
+    const timer = window.setInterval(load, 15000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return
+      const target =
+        event.key === '1'
+          ? 'pane-projects'
+          : event.key === '2'
+            ? 'pane-stream'
+            : event.key === '3'
+              ? 'pane-inspector'
+              : null
+      if (!target) return
+      event.preventDefault()
+      if (target === 'pane-projects') {
+        window.dispatchEvent(new CustomEvent('cellspatio:focus-projects'))
+      }
+      if (target === 'pane-inspector') setInspectorOpen(true)
+      window.requestAnimationFrame(() => document.getElementById(target)?.focus())
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const evidenceEntries = useMemo<InspectorEvidence[]>(
+    () =>
+      history.flatMap((message) =>
+        (message.results?.knowledge_evidence?.evidence ?? []).map((item) => ({
+          ...item,
+          messageId: message.id,
+        })),
+      ),
+    [history],
+  )
+  const evidenceSources = useMemo(
+    () => history.flatMap((message) => message.results?.knowledge_evidence?.sources ?? []),
+    [history],
+  )
 
   // ① 打开页面自动选中首个会话（一次性；已有活动会话时不覆盖）
   const autoSelectedRef = useRef(false)
@@ -120,10 +208,22 @@ export function ChatPage() {
     if (!projectsQuery.data) return
     const archived = collectArchivedProjectIds(projectsQuery.data.projects)
     const all = sessionsQuery.data?.sessions ?? []
+    const params = new URLSearchParams(window.location.search)
+    const requestedSession = params.get('session')
+    const requestedProject = params.get('project')
+    const requested = requestedSession
+      ? all.find((session) => session.id === requestedSession)
+      : requestedProject
+        ? all.find((session) => session.project_id === requestedProject)
+        : null
     const saved = pickResumeSession(all, readLastSession())
     const first =
+      (requested && isActiveSession(requested, archived) ? requested : null) ??
       (saved && isActiveSession(saved, archived) ? saved : null) ??
       all.find((session) => isActiveSession(session, archived))
+    if (requestedSession || requestedProject) {
+      window.history.replaceState({}, '', '/workspace')
+    }
     if (!first) return
     autoSelectedRef.current = true
     if (!useChatStore.getState().sessionId) setSession(first.id, [])
@@ -132,7 +232,36 @@ export function ChatPage() {
   // 桌面端记住最后打开的会话，供下次启动直接续上。
   useEffect(() => {
     if (sessionId) rememberSession(sessionId)
+    setSelectedStage(null)
+    setEvidenceSelection(null)
+    setEvidencePinned(false)
+    setInspectorOpen(false)
   }, [sessionId])
+
+  useEffect(() => {
+    if (evidencePinned || evidenceEntries.length === 0) return
+    const latest = evidenceEntries[evidenceEntries.length - 1]
+    setEvidenceSelection({
+      messageId: latest.messageId,
+      evidenceId: latest.evidence_id,
+    })
+  }, [evidenceEntries, evidencePinned])
+
+  const selectEvidence = useCallback((messageId: number, evidenceId: string) => {
+    setEvidenceSelection({ messageId, evidenceId })
+  }, [])
+
+  const followEvidence = useCallback(
+    (messageId: number, evidenceId: string) => {
+      if (evidencePinned) return
+      setEvidenceSelection((current) =>
+        current?.messageId === messageId && current.evidenceId === evidenceId
+          ? current
+          : { messageId, evidenceId },
+      )
+    },
+    [evidencePinned],
+  )
 
   // 会话激活边界：同一次激活只接纳一份历史；切回缓存会话时允许重新 hydrate。
   useEffect(() => {
@@ -190,7 +319,8 @@ export function ChatPage() {
     wasBusyRef.current = busy
     if (!wasBusy || busy) return
     void queryClient.invalidateQueries({ queryKey: queryKeys.sessions() })
-  }, [busy, queryClient])
+    if (sessionId) void queryClient.invalidateQueries({ queryKey: queryKeys.stages(sessionId) })
+  }, [busy, queryClient, sessionId])
 
   // ④ 请求停止（按钮 + Esc 共用）：只置 abort 与诚实文案，busy 等 onEnd 收尾
   const requestStop = useCallback(() => {
@@ -343,6 +473,29 @@ export function ChatPage() {
     queryClient.invalidateQueries({ queryKey: queryKeys.projects() })
   }, [queryClient])
 
+  useEffect(() => {
+    window.addEventListener('cellspatio:refresh-navigation', refreshNavigation)
+    return () => window.removeEventListener('cellspatio:refresh-navigation', refreshNavigation)
+  }, [refreshNavigation])
+
+  useEffect(() => {
+    const openSession = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail
+      if (id) switchTo(id)
+    }
+    const openProject = (event: Event) => {
+      const projectId = (event as CustomEvent<string>).detail
+      const first = sessions.find((session) => session.project_id === projectId)
+      if (first) switchTo(first.id)
+    }
+    window.addEventListener('cellspatio:open-session', openSession)
+    window.addEventListener('cellspatio:open-project', openProject)
+    return () => {
+      window.removeEventListener('cellspatio:open-session', openSession)
+      window.removeEventListener('cellspatio:open-project', openProject)
+    }
+  }, [sessions, switchTo])
+
   const handleCreated = useCallback(
     (session: SessionSummary) => {
       refreshNavigation()
@@ -447,6 +600,11 @@ export function ChatPage() {
         state={busy ? '正在执行' : '等待输入'}
         stateTone={busy ? 'warn' : 'idle'}
       />
+      {offline && (
+        <div role="alert" className="border-b border-[color:var(--review)] bg-card px-3 py-1.5 text-xs">
+          网络已断开：本地分析与已有结果仍可用；知识检索不可用。
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <AppRail active="workspace" />
       <Sidebar
@@ -462,7 +620,25 @@ export function ChatPage() {
         onArchived={handleDeleted}
         onChanged={refreshNavigation}
       />
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <StageSpine
+        stages={stagesQuery.data?.stages ?? []}
+        loading={stagesQuery.isLoading}
+        selected={selectedStage}
+        onSelect={(stage) => setSelectedStage(stage.id)}
+      />
+      <main
+        id="pane-stream"
+        tabIndex={-1}
+        className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
+        onClickCapture={(event) => {
+          const anchor = (event.target as HTMLElement).closest('a[href^="#evidence-"]')
+          const match = /^#evidence-(\d+)-(.+)$/.exec(anchor?.getAttribute('href') ?? '')
+          if (!match) return
+          event.preventDefault()
+          selectEvidence(Number(match[1]), match[2])
+          setInspectorOpen(true)
+        }}
+      >
         {workspaceExpired && (
           <div
             role="alert"
@@ -487,6 +663,15 @@ export function ChatPage() {
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {evidenceEntries.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setInspectorOpen(true)}
+                className="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground xl:hidden"
+              >
+                证据 {evidenceEntries.length}
+              </button>
+            )}
             {!desktop && workspace?.principal_kind === 'account' && (
               <button
                 type="button"
@@ -527,6 +712,8 @@ export function ChatPage() {
           projectId={currentSession?.project_id}
           onRetry={handleRetry}
           onStarter={(prompt) => { setInput(prompt); inputRef.current?.focus() }}
+          onSelectEvidence={selectEvidence}
+          onEvidenceInView={followEvidence}
         />
         {(scriptCard || dataCard) && (
           <div
@@ -599,12 +786,65 @@ export function ChatPage() {
           </div>
         </div>
       </main>
+      <EvidenceInspector
+        entries={evidenceEntries}
+        sources={evidenceSources}
+        selected={evidenceSelection}
+        onSelect={(selection) => selectEvidence(selection.messageId, selection.evidenceId)}
+        pinned={evidencePinned}
+        onTogglePin={() => setEvidencePinned((value) => !value)}
+        open={inspectorOpen}
+        onClose={() => setInspectorOpen(false)}
+      />
       </div>
       <StatusBar
         items={[
-          { ok: kbStats.initialized, label: `知识库 ${kbStats.initialized ? '已初始化' : '未初始化'}` },
-          { ok: Boolean(env.rscript), label: `Rscript ${env.rscript ? '可用' : '缺失'}` },
-          { label: desktop ? '本地模式' : workspace ? workspaceSummary(workspace).split('·')[0].trim() : '服务端' },
+          {
+            ok: telemetry ? true : undefined,
+            label: telemetry ? '服务 正常' : '服务 检测中',
+            detail: telemetry ? `API 正常；活动运行 ${telemetry.active_runs} 个。` : '正在读取服务状态…',
+          },
+          {
+            ok: telemetry ? telemetry.model_configured : undefined,
+            label: `模型 ${telemetry?.model ?? '未知'}`,
+            detail: telemetry
+              ? telemetry.model_configured
+                ? `当前模型：${telemetry.model ?? '未知'}。`
+                : '尚未配置模型，回答会降级为关键词匹配。'
+              : '正在读取模型状态…',
+          },
+          {
+            ok: kbStats.initialized,
+            label: `知识库 ${kbStats.initialized ? '已初始化' : '未初始化'}`,
+            detail: `后端：${telemetry?.knowledge_backend ?? '未知'}；检索初始化：${kbStats.initialized ? '是' : '否'}。`,
+          },
+          {
+            label:
+              telemetry?.disk_free != null
+                ? `磁盘 ${(telemetry.disk_free / 1024 ** 3).toFixed(1)} GB 可用`
+                : '磁盘 未知',
+            detail:
+              telemetry?.disk_free != null && telemetry.disk_total
+                ? `数据目录所在磁盘可用 ${(telemetry.disk_free / 1024 ** 3).toFixed(1)} GB / 共 ${(telemetry.disk_total / 1024 ** 3).toFixed(0)} GB。`
+                : '无法读取磁盘信息。',
+          },
+          {
+            ok: Boolean(env.rscript),
+            label: `Rscript ${env.rscript ? '可用' : '缺失'}`,
+            detail: env.rscript ? `路径：${env.rscript}` : '未找到 Rscript，R 分析不可用。',
+          },
+          {
+            label: telemetry ? `运行 ${telemetry.active_runs}` : '运行 未知',
+            detail:
+              telemetry?.active_titles.length
+                ? telemetry.active_titles.join('\n')
+                : '当前没有运行中的分析。',
+          },
+          {
+            ok: lastError === null,
+            label: lastError ? '最近错误 1' : '最近错误 无',
+            detail: lastError ?? '没有记录到后台错误。',
+          },
         ]}
         right="v0.1.0"
       />

@@ -81,8 +81,9 @@ Windows 安装包和 Tauri 便携 ZIP 都复用 `dist/client/cellspatio`：
 - 首次启动引导依次选择模型、可选连接服务端知识库、完成；可跳过，跳过状态记在
   `llm.json`，首页常驻“未配置模型”提示。hosted 不显示引导。
 - 启动完成后直接恢复上次会话（`cellspatio.lastSession`），不再每次经过首页；首页只在
-  首次启动、无历史、上次会话已删除或用户点击标题栏应用名 / 路由栏「主页与设置」时出现，
-  并作为启动器提供开始使用、本地知识库与模型设置。
+  首次启动、无历史、上次会话已删除或用户点击标题栏应用名 / 路由栏「设置」时出现，
+  并作为启动器提供开始使用、本地知识库、设置与最近项目/会话。
+- `/settings` 集中主题、数据目录与运行时、模型、知识连接；`/` 只保留启动入口。
 - 保存模型后热切换 `intent_parser`、`agent_runtime`、`r_script_generator`、
   `result_explainer`、`code_repairer` 的 client 与模型名，无需重启 sidecar。
 - 本地知识库在 `<data>/knowledge/`；旧版 `<data>/data/knowledge` 会在启动时迁到新位置。

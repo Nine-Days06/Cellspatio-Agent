@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MarkerReview } from '@/components/MarkerReview'
 import { executeMarkers, fetchClusterAcceptance, fetchMarkerCandidates, fetchMarkers, recordClusterAcceptance, recordClusterRejection, reviewMarkers } from '@/lib/api'
 import type { ClusterAcceptanceState, ClusterReviewState, MarkerState } from '@/lib/types'
@@ -15,6 +15,10 @@ const initial: MarkerState = { run_id: 'r1', cluster_attempt_id: 'c1', revision:
 const authorized: MarkerState = { ...initial, revision: 10, binding_sha256: 'marker-binding', review: { review_id: 'review1', record_version: '1', accepted: true }, cluster_review: acceptedReview, blocked: [] }
 const completed: MarkerState = { ...authorized, revision: 12, binding_sha256: null, review: null, attempts: [{ attempt_id: 'm1', review_id: 'review1', binding_sha256: 'marker-binding', status: 'completed', created_at: '2026-11-21T00:00:00Z', finished_at: null, source_revision: 10, claim_revision: 11, invalidated_reason: null, error: null, review: null, result: { cells: 31, features: 3, clusters: 2, marker_rows: 1, positive_rows: 1, negative_rows: 0, versions: ['presto 1.1.0'], plot_features: ['F00000002'], backend: 'Seurat-FindAllMarkers-Presto-full', cluster_summary: [{ cluster_id: '0', cells: '16', rest_cells: '15', result_status: 'candidates_returned', positive_markers: '1', negative_markers: '0' }, { cluster_id: '1', cells: '15', rest_cells: '16', result_status: 'no_returned_candidates', positive_markers: '0', negative_markers: '0' }] } }] }
 const page = { attempt_id: 'm1', binding_sha256: 'marker-binding', scientific_status: 'unreviewed' as const, total: 1, offset: 0, limit: 100, rows: [{ cluster_id: '0', feature_key: 'F00000002', feature_id: 'original-A', symbol: 'A_B', p_val: 0.0001, avg_log2FC: 1, 'pct.1': 0.8, 'pct.2': 0.2, p_val_adj: 0.0003 }] }
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 384 })
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 })
+})
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(fetchMarkers).mockResolvedValue(initial)
@@ -97,21 +101,19 @@ describe('聚类接受与 marker 独立授权', () => {
     expect(recorded).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('img')).toHaveAttribute('src', '/local/marker.png')
     expect(screen.getByText(/检验完成，无通过固定阈值候选/)).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: '未复核 marker 候选表，可横向滚动' })).toHaveAttribute('tabindex', '0')
+    expect(screen.getByRole('region', { name: '可排序、可筛选的数据表' })).toHaveAttribute('tabindex', '0')
     expect(screen.getByLabelText('marker 授权依据（仅本地）')).toHaveValue('')
   })
 
-  it('恢复与刷新只 GET，候选分页不触发执行', async () => {
+  it('恢复与刷新只 GET，候选连续加载全部分页不触发执行', async () => {
     vi.mocked(fetchMarkers).mockResolvedValue(completed)
     vi.mocked(fetchMarkerCandidates).mockResolvedValueOnce({ ...page, total: 101, rows: Array.from({ length: 100 }, (_, i) => ({ ...page.rows[0], feature_key: `F${i}`, symbol: `gene${i}` })) }).mockResolvedValue({ ...page, total: 101, offset: 100 })
     render(<MarkerReview {...source} revision={12} />)
-    await screen.findByText('gene99')
-    fireEvent.click(screen.getByRole('button', { name: '下一页候选' }))
-    await screen.findByText('A_B')
+    await screen.findByText(/候选 101 条 · 已加载 101/)
+    expect(fetchMarkerCandidates).toHaveBeenCalledTimes(2)
     expect(fetchMarkerCandidates).toHaveBeenLastCalledWith(source, 'm1', 100)
-    expect(screen.getByRole('button', { name: '下一页候选' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: '只读刷新 marker 与接受记录' }))
-    await screen.findByText('A_B')
+    await screen.findByText(/候选 101 条 · 已加载 101/)
     expect(fetchClusterAcceptance).not.toHaveBeenCalled()
     expect(executeMarkers).not.toHaveBeenCalled()
     expect(recordClusterAcceptance).not.toHaveBeenCalled()

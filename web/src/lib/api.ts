@@ -3,6 +3,7 @@ import type {
   MessagesResponse,
   Session,
   SessionSummary,
+  SessionStages,
   SidebarResponse,
   WireMessage,
   QcReviewState,
@@ -21,6 +22,7 @@ import type {
   KnowledgeLibraryView,
   KnowledgeSettingsView,
   LlmSettingsView,
+  StatusSnapshot,
 } from '@/lib/types'
 import { jsonHeaders, requestJson } from '@/lib/http'
 
@@ -37,6 +39,14 @@ const archivedQuery = (includeArchived: boolean) =>
 
 export function listSessions(includeArchived = false): Promise<{ sessions: SessionSummary[] }> {
   return requestJson(`/api/sessions${archivedQuery(includeArchived)}`, { method: 'GET' })
+}
+
+export function fetchStages(sessionId: string): Promise<SessionStages> {
+  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/stages`, { method: 'GET' })
+}
+
+export function fetchStatus(): Promise<StatusSnapshot> {
+  return requestJson('/api/status', { method: 'GET' })
 }
 
 export function createSession(title?: string, projectId?: string | null): Promise<{ session: Session }> {

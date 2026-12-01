@@ -3,11 +3,14 @@ import { navigate, useRoute } from './lib/navigation'
 import { desktopHost, desktopInvoke, isDesktop } from './lib/host'
 import { fetchKnowledgeSettings, listSessions, updateKnowledgeSettings } from './lib/api'
 import { pickResumeSession, readLastSession } from './lib/resume'
+import { reportError } from './lib/errorLog'
 import { ChatPage } from './pages/ChatPage'
+import { CommandPalette } from './components/CommandPalette'
 import { DesktopStartup } from './pages/DesktopStartup'
 import { HomePage } from './pages/HomePage'
 import { KnowledgePage } from './pages/KnowledgePage'
 import { LoginPage } from './pages/LoginPage'
+import { SettingsPage } from './pages/SettingsPage'
 
 export default function App() {
   const route = useRoute()
@@ -33,6 +36,14 @@ export default function App() {
       .catch(() => undefined)
       .finally(() => setResuming(false))
   }, [ready])
+  useEffect(() => {
+    const onRejection = (event: PromiseRejectionEvent) =>
+      reportError(event.reason instanceof Error ? event.reason.message : event.reason)
+    window.addEventListener('unhandledrejection', onRejection)
+    return () => {
+      window.removeEventListener('unhandledrejection', onRejection)
+    }
+  }, [])
   useEffect(() => {
     let dispose: (() => void) | undefined
     void window.__TAURI__?.event
@@ -88,11 +99,14 @@ export default function App() {
         ? <ChatPage />
         : route === '/knowledge'
           ? <KnowledgePage />
-          : <HomePage />
+          : route === '/settings'
+            ? <SettingsPage />
+            : <HomePage />
   // 以路径为 key：只播进入动画，不做退出动画，避免延迟真实导航。
   return (
     <div key={route} className="motion-page">
       {page}
+      <CommandPalette />
     </div>
   )
 }

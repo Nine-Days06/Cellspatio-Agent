@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Database, FolderOpen, HardDrive, LogIn, Play, Settings } from 'lucide-react'
+import { ArrowRight, Database, FolderOpen, LogIn, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -19,34 +19,31 @@ import {
   startNewWorkspace,
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
-import { desktopInvoke, isDesktop } from '@/lib/host'
-import { LlmSettingsForm } from '@/components/LlmSettingsForm'
+import { isDesktop } from '@/lib/host'
 import { OnboardingWizard } from '@/components/OnboardingWizard'
-import type { LlmSettingsView, WorkspaceInfo } from '@/lib/types'
+import type { LlmSettingsView, Project, SessionSummary, WorkspaceInfo } from '@/lib/types'
 
 export function HomePage() {
   const [busy, setBusy] = useState<'trial' | 'workspace' | null>(null)
   const [confirmTrial, setConfirmTrial] = useState<{ persistent: boolean } | null>(null)
   const [error, setError] = useState('')
-  const [desktopPaths, setDesktopPaths] = useState<{ dataDir: string; logsDir: string } | null>(null)
-  const [runtime, setRuntime] = useState<{
-    python: { path: string; present: boolean; version: string | null }
-    r: { path: string | null; present: boolean; seurat: string | null }
-    requirements: string
-  } | null>(null)
-  const [desktopNotice, setDesktopNotice] = useState('')
-  const [diagnosticNotice, setDiagnosticNotice] = useState('')
   const [llmView, setLlmView] = useState<LlmSettingsView | null>(null)
-  const [showLlm, setShowLlm] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(false)
+  const [recentProjects, setRecentProjects] = useState<Project[]>([])
+  const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([])
   const desktop = isDesktop()
 
   useEffect(() => {
-    if (!desktop) return
-    void desktopInvoke<{ dataDir: string; logsDir: string }>('desktop_paths')
-      .then(setDesktopPaths)
-      .catch((err: unknown) => setDesktopNotice(err instanceof Error ? err.message : '无法读取数据目录'))
-    void desktopInvoke<typeof runtime>('runtime_report').then(setRuntime).catch(() => {})
+    void Promise.all([listProjects(true), listSessions(true)])
+      .then(([projects, sessions]) => {
+        setRecentProjects(
+          projects.projects.filter((project) => !project.archived_at).slice(0, 4),
+        )
+        setRecentSessions(
+          sessions.sessions.filter((session) => !session.archived_at).slice(0, 4),
+        )
+      })
+      .catch(() => undefined)
     if (desktop) {
       void fetchLlmSettings()
         .then((view) => {
@@ -56,36 +53,6 @@ export function HomePage() {
         .catch(() => {})
     }
   }, [desktop])
-
-  async function chooseDataDir() {
-    try {
-      const selected = await desktopInvoke<string | null>('pick_data_dir')
-      if (selected) {
-        setDesktopPaths((current) => (current ? { ...current, dataDir: selected } : current))
-        setDesktopNotice('数据目录已保存，重启应用后生效。')
-      }
-    } catch (err) {
-      setDesktopNotice(err instanceof Error ? err.message : '无法选择数据目录')
-    }
-  }
-
-  async function openDir(command: 'open_data_dir' | 'open_logs') {
-    try {
-      await desktopInvoke(command)
-    } catch (err) {
-      setDesktopNotice(err instanceof Error ? err.message : '无法打开目录')
-    }
-  }
-
-  async function copyDiagnostics() {
-    try {
-      const text = await desktopInvoke<string>('diagnostics')
-      await navigator.clipboard.writeText(text)
-      setDiagnosticNotice('诊断信息已复制。')
-    } catch (err) {
-      setDiagnosticNotice(err instanceof Error ? err.message : '无法复制诊断信息')
-    }
-  }
 
   async function currentWorkspace(): Promise<WorkspaceInfo | null> {
     try {
@@ -175,9 +142,9 @@ export function HomePage() {
                 <Database />
                 本地知识库
               </Button>
-              <Button size="lg" variant="ghost" onClick={() => setShowLlm(true)}>
-                <Settings />
-                模型设置
+              <Button size="lg" variant="ghost" onClick={() => navigate('/settings')}>
+                <SlidersHorizontal />
+                设置
               </Button>
             </>
           ) : (
@@ -208,49 +175,63 @@ export function HomePage() {
         {desktop && llmView && !llmView.configured && (
           <p role="alert" className="mt-4 text-sm text-destructive">
             还没有可用的模型配置，回答会降级为关键词匹配。
-            <button type="button" className="ml-1 underline" onClick={() => setShowLlm(true)}>
-              现在配置
+            <button type="button" className="ml-1 underline" onClick={() => navigate('/settings')}>
+              前往设置
             </button>
           </p>
         )}
 
-        {desktopPaths && (
-          <section className="mt-8 rounded-md border border-border bg-card p-3 text-[11px]">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <HardDrive className="size-4 text-primary" aria-hidden="true" />
-              <span className="font-medium text-foreground">数据目录</span>
-              <code className="max-w-full truncate text-muted-foreground" title={desktopPaths.dataDir}>
-                {desktopPaths.dataDir}
-              </code>
-              <Button type="button" size="sm" variant="outline" onClick={() => void chooseDataDir()}>
-                选择
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => void openDir('open_data_dir')}>
-                打开
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => void openDir('open_logs')}>
-                日志
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => void copyDiagnostics()}>
-                复制诊断
-              </Button>
+        <section aria-label="最近打开" className="mt-8 grid gap-5 border-t border-border pt-6 sm:grid-cols-2">
+            <div>
+              <h2 className="text-[11px] font-medium text-muted-foreground">最近项目</h2>
+              {recentProjects.length === 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">还没有项目。</p>
+              ) : (
+                <ul className="mt-2 space-y-1">
+                  {recentProjects.map((project) => (
+                    <li key={project.id}>
+                      <button
+                        type="button"
+                        className="w-full truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                        onClick={() =>
+                          navigate('/workspace', `project=${encodeURIComponent(project.id)}`)
+                        }
+                      >
+                        {project.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
-            {desktopNotice && <p className="mt-2 text-muted-foreground">{desktopNotice}</p>}
-            {diagnosticNotice && <p className="mt-2 text-muted-foreground">{diagnosticNotice}</p>}
-            {runtime?.python.version && (
-              <p className="mt-2 text-muted-foreground">
-                Python {runtime.python.version} · Seurat {runtime.r.seurat ?? '未安装'}
-              </p>
-            )}
-            {runtime && (!runtime.r.present || !runtime.r.seurat) && (
-              <p className="mt-2 text-destructive">
-                {runtime.r.present && !runtime.r.seurat
-                  ? '已找到 R，但读取不到 Seurat 版本；请确认安装包完整，或查看日志。'
-                  : '未找到 R 运行时；请重新安装应用或设置 R_HOME。'}
-                要求：{runtime.requirements}。
-              </p>
-            )}
-          </section>
+            <div>
+              <h2 className="text-[11px] font-medium text-muted-foreground">最近会话</h2>
+              {recentSessions.length === 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">还没有会话。</p>
+              ) : (
+                <ul className="mt-2 space-y-1">
+                  {recentSessions.map((session) => (
+                    <li key={session.id}>
+                      <button
+                        type="button"
+                        className="w-full truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                        onClick={() =>
+                          navigate('/workspace', `session=${encodeURIComponent(session.id)}`)
+                        }
+                      >
+                        {session.title}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+        </section>
+
+        {recentProjects.length === 0 && recentSessions.length === 0 && (
+          <p className="mt-4 text-xs text-muted-foreground">
+            还没有项目或会话。点上方「开始使用」新建会话，或在工作台里新建/导入项目。
+          </p>
         )}
 
         <dl className="mt-8 grid gap-4 border-t border-border pt-6 text-xs text-muted-foreground sm:grid-cols-3">
@@ -285,18 +266,6 @@ export function HomePage() {
             </Button>
             <Button onClick={() => void confirmNewTrial()}>放弃并新建</Button>
           </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={showLlm} onOpenChange={setShowLlm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>模型设置</DialogTitle>
-            <DialogDescription>
-              选择供应商与模型并填入 API Key。保存后立即生效，无需重启。
-            </DialogDescription>
-          </DialogHeader>
-          <LlmSettingsForm onSaved={setLlmView} />
         </DialogContent>
       </Dialog>
 

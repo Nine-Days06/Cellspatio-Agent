@@ -26,6 +26,39 @@ export interface SessionSummary {
   archived_at: string | null
 }
 
+export type StageStatus =
+  | 'unknown'
+  | 'pending'
+  | 'blocked'
+  | 'running'
+  | 'review'
+  | 'done'
+  | 'failed'
+
+export interface StageEntry {
+  id: string
+  label: string
+  status: StageStatus
+  updated_at: string | null
+}
+
+export interface SessionStages {
+  run_id: string | null
+  stages: StageEntry[]
+}
+
+/** GET /api/status：状态栏遥测；未知字段为 null。 */
+export interface StatusSnapshot {
+  service: 'ok'
+  model: string | null
+  model_configured: boolean
+  knowledge_backend: string | null
+  disk_free: number | null
+  disk_total: number | null
+  active_runs: number
+  active_titles: string[]
+}
+
 export interface Session {
   id: string
   title: string

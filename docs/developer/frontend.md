@@ -8,14 +8,16 @@
 
 | 路径 | 职责 |
 |---|---|
-| `web/src/pages/HomePage.tsx` | 启动器式首页：hosted 为登录 / 试用 / 进入工作区；桌面为「开始使用」+「本地知识库」+「模型设置」，未配置模型时提示 |
+| `web/src/pages/HomePage.tsx` | 启动器式首页：hosted 为登录 / 试用 / 进入工作区；桌面为「开始使用」+「本地知识库」+「设置」+ 最近项目/会话，未配置模型时提示 |
+| `web/src/pages/SettingsPage.tsx` | 统一设置：主题、数据目录与运行时、模型、知识连接；hosted 隐藏仅桌面项 |
 | `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；可跳过 |
 | `web/src/components/LlmSettingsForm.tsx` | 供应商预设 + 模型 + BaseURL + API Key，测试连接与清除 Key；桌面 Key 走凭据管理器 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
 | `web/src/pages/ChatPage.tsx` | 工作台：标题栏 + 图标栏 + 项目树 + 记录流 + 状态栏；桌面优先恢复上次会话 |
 | `web/src/components/AppChrome.tsx` | 共享外壳：`AppTitleBar` / `AppRail` / `StatusBar` |
+| `web/src/components/CommandPalette.tsx` | `Ctrl/Cmd+K` 全局命令面板：路由此地、会话/项目跳转、新建会话/项目 |
 | `web/src/pages/KnowledgePage.tsx` | 桌面本地知识库：文档统计/筛选/导入/重试/删除、清空确认、local/remote/off 设置 |
-| `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace`、`/knowledge` 切换与 popstate |
+| `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace`、`/knowledge`、`/settings` 切换与 popstate |
 | `web/src/components/UploadDialog.tsx` | 上传 CSV / 10x zip；hosted 前端只挡单文件 100 MB，桌面单用户不限 |
 | `web/src/components/` | 会话、确认卡、阶段复核、图表、Markdown 等交互组件 |
 | `web/src/components/ReasoningPanel.tsx` | 统一思考条：进行中指示、字数、预览、展开回看与耗时 |

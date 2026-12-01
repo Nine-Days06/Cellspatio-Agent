@@ -112,39 +112,43 @@ describe('HomePage', () => {
     expect(startNewWorkspaceMock).toHaveBeenCalled()
   })
 
-  it('桌面模式显示数据目录并可重新选择', async () => {
-    const invoke = vi.fn().mockImplementation((command: string) => {
-      if (command === 'desktop_paths') {
-        return Promise.resolve({ dataDir: 'D:/研究 数据/cellspatio', logsDir: 'D:/研究 数据/logs' })
-      }
-      if (command === 'pick_data_dir') return Promise.resolve('D:/新 数据/cellspatio')
-      if (command === 'runtime_report') {
-        return Promise.resolve({
-          python: { path: 'D:/app/runtime/python/python.exe', present: true, version: 'Python 3.12.0' },
-          r: { path: null, present: false, seurat: null },
-          requirements: 'Python 3.12、R 4.6.1、Seurat 5.6.0',
-        })
-      }
-      if (command === 'diagnostics') return Promise.resolve('CellSpatio 0.1.0')
-      return Promise.resolve(undefined)
-    })
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    window.__TAURI__ = { core: { invoke } }
+  it('桌面模式从设置按钮进入设置页', async () => {
+    window.__TAURI__ = { core: { invoke: vi.fn().mockResolvedValue(undefined) } }
     render(<HomePage />)
 
-    expect(await screen.findByText('D:/研究 数据/cellspatio')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '选择' }))
+    fireEvent.click(await screen.findByRole('button', { name: '设置' }))
+    expect(window.location.pathname).toBe('/settings')
+  })
 
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('pick_data_dir', undefined),
-    )
-    expect(await screen.findByText('D:/新 数据/cellspatio')).toBeInTheDocument()
-    expect(screen.getByText('数据目录已保存，重启应用后生效。')).toBeInTheDocument()
-    expect(screen.getByText(/未找到 R 运行时/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '复制诊断' }))
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('CellSpatio 0.1.0'))
-    expect(screen.getByText('诊断信息已复制。')).toBeInTheDocument()
+  it('列出最近项目与最近会话并可直接进入', async () => {
+    listProjectsMock.mockResolvedValue({
+      projects: [
+        {
+          id: 'p1',
+          label: 'PBMC3k',
+          kind: 'local',
+          root_path: null,
+          created_at: '',
+          updated_at: '',
+          archived_at: null,
+          session_count: 1,
+        },
+      ],
+    })
+    listSessionsMock.mockResolvedValue({
+      sessions: [
+        { id: 's1', title: '质控与聚类', updated_at: '', message_count: 3, project_id: 'p1', pinned: false, archived_at: null },
+      ],
+    })
+    render(<HomePage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'PBMC3k' }))
+    expect(window.location.pathname).toBe('/workspace')
+    expect(window.location.search).toContain('project=p1')
+
+    window.history.replaceState({}, '', '/')
+    fireEvent.click(screen.getByRole('button', { name: '质控与聚类' }))
+    expect(window.location.search).toContain('session=s1')
   })
 
   it('桌面模式隐藏登录/试用/工作区，显示开始使用与本地知识库', async () => {

@@ -49,7 +49,19 @@ vi.mock('@/lib/api', async (importOriginal) => {
     confirmAction: (...args: unknown[]) => confirmActionMock(...args),
     createSession: (...args: unknown[]) => createSessionMock(...args),
     deleteSession: (...args: unknown[]) => deleteSessionMock(...args),
-      registerLocalInput: (...args: unknown[]) => registerLocalInputMock(...args),
+    registerLocalInput: (...args: unknown[]) => registerLocalInputMock(...args),
+    fetchStages: () => Promise.resolve({ run_id: null, stages: [] }),
+    fetchStatus: () =>
+      Promise.resolve({
+        service: 'ok',
+        model: 'glm-4.6',
+        model_configured: true,
+        knowledge_backend: 'local',
+        disk_free: 64 * 1024 ** 3,
+        disk_total: 512 * 1024 ** 3,
+        active_runs: 0,
+        active_titles: [],
+      }),
   }
 })
 vi.mock('@/lib/sse', async (importOriginal) => {
@@ -270,6 +282,30 @@ describe('ChatPage 本地输入', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText(/临时体验空间/)).toBeNull()
     expect(screen.getByRole('button', { name: '上传数据' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /模型 glm-4\.6/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /磁盘 64\.0 GB 可用/ })).toBeInTheDocument()
+  })
+
+  it('状态栏点击展开详情，Esc 关闭', async () => {
+    const sid = nextSid()
+    await renderReady(sid)
+
+    fireEvent.click(await screen.findByRole('button', { name: /运行 0/ }))
+    expect(screen.getByRole('dialog', { name: '运行 0 详情' })).toBeInTheDocument()
+    expect(screen.getByText('当前没有运行中的分析。')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('离线时显示横幅并说明本地分析仍可用', async () => {
+    const sid = nextSid()
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+    await renderReady(sid)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('知识检索不可用')
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 
   it('临时工作区 410 时显示新建入口，而不是空白工作台', async () => {

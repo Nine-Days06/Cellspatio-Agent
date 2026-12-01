@@ -8,6 +8,7 @@ import { useStageReview } from '@/lib/useStageReview'
 import type { ClusterState } from '@/lib/types'
 import { MarkerReview } from '@/components/MarkerReview'
 import { AnalysisImage } from '@/components/AnalysisImage'
+import { StageSection } from '@/components/StageSection'
 
 /** 显式独立授权；切换身份丢弃旧异步结果，恢复与轮询只 GET。 */
 export function ClusterReview({ sessionId, runId, filterAttemptId, pcaAttemptId, revision, disabled = false, onRunning, onRecorded }: {
@@ -75,8 +76,7 @@ export function ClusterReview({ sessionId, runId, filterAttemptId, pcaAttemptId,
     running,
     reasonProvided: reason.trim().length > 0,
   })
-  return <section aria-label="聚类与 UMAP 独立授权" className="analysis-stage space-y-3">
-    <h5 className="font-medium">邻居图 → 聚类 → UMAP · 独立授权</h5>
+  return <StageSection label="聚类与 UMAP 独立授权" title="邻居图 → 聚类 → UMAP · 独立授权">
     {error && <p role="alert">{error}</p>}
     {state?.blocked.map((text) => <p role="alert" key={text}>{text}</p>)}
     <details open={!attempted || running}><summary>聚类协议与独立授权</summary>
@@ -104,5 +104,5 @@ export function ClusterReview({ sessionId, runId, filterAttemptId, pcaAttemptId,
         <MarkerReview sessionId={sessionId} runId={runId} filterAttemptId={filterAttemptId} pcaAttemptId={pcaAttemptId} clusterAttemptId={a.attempt_id} revision={revision} disabled={disabled} onRecorded={onRecorded} onRunning={(active) => setMarkerRunning((ids) => active ? [...ids.filter((id) => id !== a.attempt_id), a.attempt_id] : ids.filter((id) => id !== a.attempt_id))} />
       </>}
     </div>)}
-  </section>
+  </StageSection>
 }

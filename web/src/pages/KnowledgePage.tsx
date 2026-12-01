@@ -14,23 +14,17 @@ import {
   clearKnowledgeLibrary,
   deleteKnowledgeDocument,
   fetchKnowledgeLibrary,
-  fetchKnowledgeSettings,
   importKnowledgeDocument,
   listProjects,
   retryKnowledgeDocument,
-  testKnowledgeRemote,
-  updateKnowledgeSettings,
 } from '@/lib/api'
-import { desktopInvoke, isDesktop } from '@/lib/host'
 import { navigate } from '@/lib/navigation'
+import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import type {
   KnowledgeDocument,
   KnowledgeLibraryView,
-  KnowledgeSettingsView,
   Project,
 } from '@/lib/types'
-
-type Backend = 'local' | 'remote' | 'off'
 
 const bytesText = (value: number) => {
   if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`
@@ -41,17 +35,12 @@ const bytesText = (value: number) => {
 export function KnowledgePage() {
   const [library, setLibrary] = useState<KnowledgeLibraryView | null>(null)
   const [projectOptions, setProjectOptions] = useState<Project[]>([])
-  const [settings, setSettings] = useState<KnowledgeSettingsView | null>(null)
-  const [backend, setBackend] = useState<Backend>('local')
-  const [remoteUrl, setRemoteUrl] = useState('')
-  const [token, setToken] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [projectFilter, setProjectFilter] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
-  const desktop = isDesktop()
   const projects = Array.from(
     new Set([
       ...projectOptions.map((project) => project.id),
@@ -64,7 +53,6 @@ export function KnowledgePage() {
 
   useEffect(() => {
     void refresh()
-    void loadSettings()
   }, [])
 
   async function refresh() {
@@ -77,17 +65,6 @@ export function KnowledgePage() {
       setProjectOptions(nextProjects.projects)
     } catch (err) {
       setError(err instanceof Error ? err.message : '无法读取本地知识库')
-    }
-  }
-
-  async function loadSettings() {
-    try {
-      const current = await fetchKnowledgeSettings()
-      setSettings(current)
-      setBackend(current.backend === 'server' ? 'local' : current.backend)
-      setRemoteUrl(current.remote_url)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '无法读取知识设置')
     }
   }
 
@@ -127,65 +104,6 @@ export function KnowledgePage() {
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除失败')
-    }
-  }
-
-  async function saveSettings() {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      if (desktop && token.trim()) {
-        await desktopInvoke('save_knowledge_token', { token: token.trim() })
-      }
-      const payload: Parameters<typeof updateKnowledgeSettings>[0] = {
-        backend,
-        remote_url: remoteUrl.trim(),
-      }
-      if (token.trim()) payload.token = token.trim()
-      const updated = await updateKnowledgeSettings(payload)
-      setSettings(updated)
-      setNotice('设置已保存')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '保存设置失败')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function testConnection() {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      const result = await testKnowledgeRemote(remoteUrl.trim(), token.trim())
-      if (result.ok) setNotice(result.message)
-      else setError(`${result.message}（${result.reason ?? 'unknown'}）`)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '测试连接失败')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function clearToken() {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      if (desktop) await desktopInvoke('clear_knowledge_token')
-      const updated = await updateKnowledgeSettings({
-        backend,
-        remote_url: remoteUrl.trim(),
-        token: '',
-      })
-      setSettings(updated)
-      setToken('')
-      setNotice('知识令牌已清除')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '清除令牌失败')
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -298,59 +216,7 @@ export function KnowledgePage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader><CardTitle>知识后端</CardTitle></CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            {(['local', 'remote', 'off'] as const).map((value) => (
-              <Button
-                key={value}
-                variant={backend === value ? 'default' : 'outline'}
-                onClick={() => setBackend(value)}
-              >
-                {value === 'local' ? '本地资料库' : value === 'remote' ? '服务器文献库' : '关闭'}
-              </Button>
-            ))}
-          </div>
-          {backend === 'remote' && (
-            <div className="grid gap-3 md:grid-cols-2">
-              <label className="space-y-1 text-sm">
-                <span>服务器地址</span>
-                <input
-                  className="w-full rounded-md border bg-background px-3 py-2"
-                  value={remoteUrl}
-                  onChange={(event) => setRemoteUrl(event.target.value)}
-                  placeholder="https://example.com"
-                />
-              </label>
-              <label className="space-y-1 text-sm">
-                <span>知识令牌</span>
-                <input
-                  className="w-full rounded-md border bg-background px-3 py-2"
-                  type="password"
-                  value={token}
-                  onChange={(event) => setToken(event.target.value)}
-                  placeholder={settings?.has_token ? '已保存在系统凭据库' : 'kb_...'}
-                />
-              </label>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => void saveSettings()} disabled={busy}>保存设置</Button>
-            {backend === 'remote' && (
-              <Button variant="outline" onClick={() => void testConnection()} disabled={busy}>测试连接</Button>
-            )}
-            {desktop && settings?.has_token && (
-              <Button variant="outline" onClick={() => void clearToken()} disabled={busy}>
-                清除令牌
-              </Button>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            远程只查询服务器共享文献库，不发送本地文档、文件名、路径或令牌以外的内容。
-          </p>
-        </CardContent>
-      </Card>
+      <KnowledgeConnectionCard />
 
       <Dialog open={confirmClear} onOpenChange={setConfirmClear}>
         <DialogContent>

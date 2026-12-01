@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { PcaReview } from '@/components/PcaReview'
+import { StageSection } from '@/components/StageSection'
 import { approveQc, fetchQc, filterQc, previewQc, rejectQc } from '@/lib/api'
 import { stageActivity } from '@/lib/stageActivity'
 import { evaluateStageGate, isAttemptedByPreview } from '@/lib/stageGate'
@@ -128,8 +129,7 @@ export function QcReview({ sessionId, runId, onRecorded }: { sessionId: string; 
     reasonProvided: false,
   })
   return (
-    <section aria-label="QC 阈值选择" className="analysis-stage space-y-3">
-      <h4 className="font-medium">阈值选择 · 记录与执行分开授权</h4>
+    <StageSection label="QC 阈值选择" title="阈值选择 · 记录与执行分开授权">
       <p className="text-xs text-muted-foreground">所有条件 AND、边界包含等号。没有科学默认值；请自行审阅证据并填写依据。</p>
       {message && <p role="alert" className="text-destructive">{message}</p>}
       {filtering && <p role="status">过滤运行中；只保存细胞列选择，不执行下游分析。</p>}
@@ -191,6 +191,6 @@ export function QcReview({ sessionId, runId, onRecorded }: { sessionId: string; 
           <code className="block break-all">{item.preview_id} · {JSON.stringify(item.params)}</code>
         </div>)}
       </section>}
-    </section>
+    </StageSection>
   )
 }

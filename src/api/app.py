@@ -26,6 +26,7 @@ from src.api import (
     routes_projects,
     routes_qc,
     routes_sessions,
+    routes_stages,
     routes_upload,
 )
 from src.api.auth import WorkspaceMiddleware
@@ -114,6 +115,7 @@ def create_app(agent: Any) -> FastAPI:
     app.include_router(routes_input.router)
     app.include_router(routes_upload.router)
     app.include_router(routes_qc.router)
+    app.include_router(routes_stages.router)
     app.include_router(routes_pca.router)
     app.include_router(routes_clusters.router)
     app.include_router(routes_markers.router)
