@@ -136,6 +136,7 @@ export function ChatPage() {
   const [evidencePinned, setEvidencePinned] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [inspectorVisible, setInspectorVisible] = useState(true)
+  const [importOpen, setImportOpen] = useState(false)
   const [projectsVisible, setProjectsVisible] = useState(true)
   const [spineVisible, setSpineVisible] = useState(true)
   const [paneWidths, setPaneWidths] = useState(loadPaneWidths)
@@ -171,6 +172,17 @@ export function ChatPage() {
     }
     window.addEventListener('cellspatio:toggle-panel', onToggle)
     return () => window.removeEventListener('cellspatio:toggle-panel', onToggle)
+  }, [])
+
+  useEffect(() => {
+    if (!inspectorVisible) return
+    setInspectorOpen(true)
+  }, [inspectorVisible])
+
+  useEffect(() => {
+    const onImport = () => setImportOpen(true)
+    window.addEventListener('cellspatio:import', onImport)
+    return () => window.removeEventListener('cellspatio:import', onImport)
   }, [])
 
   useEffect(() => {
@@ -638,13 +650,28 @@ export function ChatPage() {
     if (!desktop || !sessionId) return
     const initial = loadSessionPrefs(sessionId)
     const node = document.querySelector<HTMLElement>('[data-testid="message-list"]')
-    if (node && initial.scrollTop > 0) node.scrollTop = initial.scrollTop
+    const restore = () => {
+      const current = document.querySelector<HTMLElement>('[data-testid="message-list"]')
+      if (!current || initial.scrollTop <= 0) return false
+      current.scrollTop = initial.scrollTop
+      return true
+    }
+    // 历史异步加载，首次挂载时列表还是空的；等子节点出现后再恢复滚动位置。
+    const observer = new MutationObserver(() => {
+      if (restore()) {
+        observer.disconnect()
+      }
+    })
+    if (!restore()) observer.observe(node ?? document.body, { childList: true, subtree: true })
     const onScroll = () => {
       const current = document.querySelector<HTMLElement>('[data-testid="message-list"]')
       if (current) saveSessionPrefs(sessionId, { ...loadSessionPrefs(sessionId), scrollTop: current.scrollTop })
     }
     node?.addEventListener('scroll', onScroll, { passive: true })
-    return () => node?.removeEventListener('scroll', onScroll)
+    return () => {
+      observer.disconnect()
+      node?.removeEventListener('scroll', onScroll)
+    }
   }, [desktop, sessionId])
 
   const workspaceExpired =
@@ -793,7 +820,9 @@ export function ChatPage() {
                 defaultPath={currentProject?.root_path ?? ''}
               />
             )}
-            {(workspace?.kind === 'ephemeral' || desktop) && <UploadDialog onSubmit={handleUpload} />}
+            {(workspace?.kind === 'ephemeral' || desktop) && (
+              <UploadDialog open={importOpen} onOpenChange={setImportOpen} onSubmit={handleUpload} />
+            )}
           </div>
         </header>
         <MessageList
@@ -907,7 +936,7 @@ export function ChatPage() {
             onTogglePin={() => setEvidencePinned((value) => !value)}
             open={inspectorOpen}
             onClose={() => setInspectorOpen(false)}
-            style={{ width: paneWidths.inspector }}
+            style={{ width: paneWidths.inspector, maxWidth: '92vw' }}
           />
         </>
       )}

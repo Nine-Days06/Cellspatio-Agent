@@ -14,7 +14,13 @@
 | `web/src/components/LlmSettingsForm.tsx` | 供应商预设 + 模型 + BaseURL + API Key，测试连接与清除 Key；桌面 Key 走凭据管理器 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
 | `web/src/pages/ChatPage.tsx` | 工作台：标题栏 + 图标栏 + 项目树 + 记录流 + 状态栏；桌面优先恢复上次会话 |
-| `web/src/components/AppChrome.tsx` | 共享外壳：`AppTitleBar` / `AppRail` / `StatusBar` |
+| `web/src/components/AppChrome.tsx` | 共享外壳：`AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail` / `StatusBar` / `AppFooter` |
+| `web/src/lib/commands.ts` | 单一命令注册表：菜单、命令面板、全局快捷键都从这里取动作 |
+| `web/src/components/GlobalCommands.tsx` | 全局快捷键与 `cellspatio://menu` 菜单事件到命令注册表的桥接 |
+| `web/src/lib/paneLayout.ts` + `web/src/components/Splitter.tsx` | 三栏宽度夹取、持久化与拖动分隔条 |
+| `web/src/components/ContextMenu.tsx` + `InlineRename.tsx` | 右键菜单与双击/F2 行内重命名 |
+| `web/src/lib/useFileDrop.ts` + `web/src/components/DropOverlay.tsx` | 主区域全局拖放导入与覆盖层 |
+| `web/src/lib/sessionPrefs.ts` | 会话内筛选/选中阶段/检查器/滚动等界面状态持久化 |
 | `web/src/components/CommandPalette.tsx` | `Ctrl/Cmd+K` 全局命令面板：路由此地、会话/项目跳转、新建会话/项目 |
 | `web/src/pages/KnowledgePage.tsx` | 桌面本地知识库：文档统计/筛选/导入/重试/删除、清空确认、local/remote/off 设置 |
 | `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace`、`/knowledge`、`/settings` 切换与 popstate |
@@ -43,6 +49,7 @@
 - 确认动作/状态必须与 `src/ui/confirm_protocol.py` 保持同步，跑
   `tests/unit/test_confirm_contract.py`。
 - 切换会话/清空状态必须经过 store 的私有 reset，避免遗漏 abort 和复位。
+- 新增动作只改 `web/src/lib/commands.ts`；菜单动作 id 必须与 Rust 菜单表一致，未知 id 安全忽略。
 - 临时工作区 410 时 `ChatPage` 必须显示“新建临时空间”；不能依赖 `/api/sidebar` 成功返回。
   桌面单用户（`isDesktop()`）不显示到期横幅、工作区摘要与账户退出，但仍显示上传入口。
 - 桌面启动恢复只认 `cellspatio.lastSession`（仅 `window.__TAURI__` 存在时写入）；会话已删除或归档时回落到首个活动会话，不阻塞进入工作台。

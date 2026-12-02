@@ -74,7 +74,7 @@ export function SettingsPage() {
             <h1 className="mt-1 text-xl font-semibold tracking-tight">设置</h1>
           </header>
           <div className="flex flex-col gap-8 md:flex-row">
-            <nav aria-label="设置分区" className="flex shrink-0 gap-1 overflow-x-auto md:w-44 md:flex-col">
+            <div role="group" aria-label="设置分区" className="flex shrink-0 gap-1 overflow-x-auto md:w-44 md:flex-col">
               {sections.map((section) => (
                 <button
                   key={section.id}
@@ -87,7 +87,7 @@ export function SettingsPage() {
                   {section.label}
                 </button>
               ))}
-            </nav>
+            </div>
 
             <div className="max-w-xl min-w-0 flex-1 space-y-10">
               <section id="settings-appearance" className="space-y-3">

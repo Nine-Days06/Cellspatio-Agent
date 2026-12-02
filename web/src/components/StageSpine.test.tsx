@@ -17,7 +17,7 @@ describe('StageSpine', () => {
       />,
     )
 
-    expect(screen.getByRole('navigation', { name: '分析阶段' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: '分析阶段' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /过滤/ })).toHaveAttribute('aria-current', 'step')
     fireEvent.click(screen.getByRole('button', { name: /QC/ }))
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'qc' }))

@@ -580,15 +580,8 @@ export function Sidebar({
           onSelect: () => void handleCreate(contextMenu.project!.id),
         },
         {
-          id: 'archive',
-          label: '归档',
-          icon: <Archive className="size-3.5" aria-hidden="true" />,
-          onSelect: () => void archiveProjectFor(contextMenu.project!),
-        },
-        {
           id: 'delete',
-          label: '删除',
-          danger: true,
+          label: '归档…',
           icon: <Trash2 className="size-3.5" aria-hidden="true" />,
           onSelect: () => setPendingProjectDelete(contextMenu.project!),
         },
@@ -654,7 +647,11 @@ export function Sidebar({
 
       {createError && <p className="px-3 py-2 text-xs text-destructive">{createError}</p>}
 
-      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" aria-label="会话列表">
+      <div
+        role="group"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3"
+        aria-label="会话列表"
+      >
         <p className="px-2 pb-1.5 pt-1 text-[10.5px] text-muted-foreground">
           {searchMode ? `搜索结果 ${activeSessions.length}` : `会话记录 ${activeSessions.length}`}
         </p>
@@ -816,7 +813,7 @@ export function Sidebar({
             </ul>
           </section>
         )}
-      </nav>
+      </div>
 
       <section className="shrink-0 border-t border-border px-5 py-4 text-xs" aria-label="运行环境状态">
         <details>
@@ -895,7 +892,7 @@ export function Sidebar({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>确认删除项目</DialogTitle>
+          <DialogTitle>确认归档项目</DialogTitle>
           <DialogDescription>
             将归档项目「{pendingProjectDelete?.label}」，其会话入口会从列表移除。
           </DialogDescription>
@@ -903,7 +900,7 @@ export function Sidebar({
         <DialogFooter>
           <DialogClose>取消</DialogClose>
           <Button
-            variant="destructive"
+            variant="outline"
             onClick={() => {
               if (pendingProjectDelete) void archiveProjectFor(pendingProjectDelete)
               setPendingProjectDelete(null)

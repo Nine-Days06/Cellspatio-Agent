@@ -45,7 +45,8 @@ export function StageSpine({
   style?: CSSProperties
 }) {
   return (
-    <nav
+    <div
+      role="group"
       aria-label="分析阶段"
       style={style}
       className="hidden w-12 shrink-0 flex-col border-r border-border bg-background px-1 py-3 md:flex xl:w-[176px] xl:px-2"
@@ -104,6 +105,6 @@ export function StageSpine({
           )
         })}
       </ol>
-    </nav>
+    </div>
   )
 }
