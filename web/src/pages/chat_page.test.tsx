@@ -49,7 +49,19 @@ vi.mock('@/lib/api', async (importOriginal) => {
     confirmAction: (...args: unknown[]) => confirmActionMock(...args),
     createSession: (...args: unknown[]) => createSessionMock(...args),
     deleteSession: (...args: unknown[]) => deleteSessionMock(...args),
-      registerLocalInput: (...args: unknown[]) => registerLocalInputMock(...args),
+    registerLocalInput: (...args: unknown[]) => registerLocalInputMock(...args),
+    fetchStages: () => Promise.resolve({ run_id: null, stages: [] }),
+    fetchStatus: () =>
+      Promise.resolve({
+        service: 'ok',
+        model: 'glm-4.6',
+        model_configured: true,
+        knowledge_backend: 'local',
+        disk_free: 64 * 1024 ** 3,
+        disk_total: 512 * 1024 ** 3,
+        active_runs: 0,
+        active_titles: [],
+      }),
   }
 })
 vi.mock('@/lib/sse', async (importOriginal) => {
@@ -200,6 +212,7 @@ beforeEach(() => {
   registerLocalInputMock.mockReset()
   streamChatMock.mockReset()
   fetchMock.mockReset()
+  localStorage.removeItem('cellspatio.lastSession')
   // 默认挂起流：模拟「进行中不返回」的长任务，用于约束 2/3 断言
   streamChatMock.mockImplementation(() => new Promise<void>(() => {}))
   listSessionsMock.mockResolvedValue({ sessions: [] })
@@ -219,12 +232,82 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
 })
 
+it('优先打开上次会话', async () => {
+  const saved = nextSid()
+  const other = nextSid()
+  seedMessages(saved, [makeMsg(saved)])
+  listSessionsMock.mockResolvedValue({ sessions: [makeSummary(other), makeSummary(saved)] })
+  localStorage.setItem('cellspatio.lastSession', saved)
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ChatPage />
+    </QueryClientProvider>,
+  )
+  await waitFor(() => expect(useChatStore.getState().sessionId).toBe(saved))
+})
+
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  delete window.__TAURI__
 })
 
 describe('ChatPage 本地输入', () => {
+  it('桌面模式不显示到期横幅与退出，仍提供上传入口', async () => {
+    const sid = nextSid()
+    window.__TAURI__ = { core: { invoke: vi.fn().mockResolvedValue(undefined) } }
+    fetchSidebarMock.mockResolvedValue({
+      kb_stats: { initialized: true },
+      env: {
+        rscript: 'C:/R/Rscript.exe',
+        kb_path: './knowledge_base',
+        kb_ok: true,
+        ollama: { state: 'ready', managed: false, detail: '' },
+      },
+      soft_warn: false,
+      workspace: {
+        id: null,
+        kind: 'local',
+        label: '',
+        status: 'active',
+        root_path: 'D:/data',
+        principal_kind: 'local',
+        expired: false,
+        remaining_seconds: 0,
+      },
+    })
+
+    await renderReady(sid)
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/临时体验空间/)).toBeNull()
+    expect(screen.getByRole('button', { name: '上传数据' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /模型 glm-4\.6/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /磁盘 64\.0 GB 可用/ })).toBeInTheDocument()
+  })
+
+  it('状态栏点击展开详情，Esc 关闭', async () => {
+    const sid = nextSid()
+    await renderReady(sid)
+
+    fireEvent.click(await screen.findByRole('button', { name: /运行 0/ }))
+    expect(screen.getByRole('dialog', { name: '运行 0 详情' })).toBeInTheDocument()
+    expect(screen.getByText('当前没有运行中的分析。')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('离线时显示横幅并说明本地分析仍可用', async () => {
+    const sid = nextSid()
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+    await renderReady(sid)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('知识检索不可用')
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
   it('临时工作区 410 时显示新建入口，而不是空白工作台', async () => {
     const sid = nextSid()
     fetchSidebarMock.mockRejectedValue(new ApiError(410, '临时工作区已到期'))

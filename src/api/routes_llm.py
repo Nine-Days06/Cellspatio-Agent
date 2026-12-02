@@ -1,0 +1,127 @@
+"""桌面端模型设置接口：读取/保存供应商与模型、测试连接，并热切换生效。"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from src.llm_settings import PRESETS, build_llm_client
+
+router = APIRouter(prefix="/api/llm", tags=["llm"])
+logger = logging.getLogger(__name__)
+
+
+class SettingsBody(BaseModel):
+    """保存模型设置；api_key 只在本次请求内使用，不落盘。"""
+
+    provider: str
+    model: str = ""
+    base_url: str = ""
+    api_key: str | None = None
+    onboarded: bool | None = None
+
+
+class TestBody(BaseModel):
+    """测试一次最小补全请求。"""
+
+    provider: str
+    model: str = ""
+    base_url: str = ""
+    api_key: str = ""
+
+
+def _agent(request: Request) -> Any:
+    """取应用持有的 agent；缺失即 404。"""
+    agent = getattr(request.app.state, "agent", None)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="模型设置不可用")
+    return agent
+
+
+def _store(request: Request) -> Any:
+    """取模型设置存储；非桌面或未初始化时 404。"""
+    store = getattr(request.app.state, "llm_settings_store", None)
+    if store is None:
+        raise HTTPException(status_code=404, detail="模型设置不可用")
+    return store
+
+
+def _view(request: Request) -> dict[str, Any]:
+    """对外视图：不回传密钥，只回显是否已配置。"""
+    settings = _store(request).get()
+    agent = _agent(request)
+    return {
+        "provider": settings.provider,
+        "model": settings.model,
+        "base_url": settings.base_url,
+        "onboarded": settings.onboarded,
+        "configured": bool(getattr(agent, "llm_configured", False)),
+        "presets": PRESETS,
+    }
+
+
+@router.get("/settings")
+def get_settings(request: Request) -> dict[str, Any]:
+    """读取当前模型设置与供应商预设。"""
+    return _view(request)
+
+
+@router.put("/settings")
+def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
+    """保存并立即热切换模型；密钥不写文件。"""
+    agent = _agent(request)
+    store = _store(request)
+    if not hasattr(agent, "apply_llm"):
+        raise HTTPException(status_code=400, detail="当前进程不支持热切换模型")
+    provided_key = (body.api_key or "").strip()
+    applied = True
+    try:
+        # 未重填 Key 时由 agent 复用环境里的已保存 Key，保证换供应商/模型也能热切换。
+        agent.apply_llm(body.provider, body.model, body.base_url, provided_key)
+    except ValueError as exc:
+        # 没填新 Key 且环境里也没有时，仍保存选择并标记未配置；界面会提示补 Key。
+        if provided_key:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        applied = False
+        agent.llm_configured = False
+    model = getattr(agent, "llm_model", body.model) if applied else body.model
+    store.save(
+        provider=body.provider,
+        model=model,
+        base_url=body.base_url,
+        onboarded=body.onboarded,
+    )
+    return _view(request)
+
+
+@router.post("/test")
+def test_connection(request: Request, body: TestBody) -> dict[str, Any]:
+    """用给定参数发一次最小补全，验证密钥与地址可用。"""
+    agent = _agent(request)
+    api_key = body.api_key or getattr(agent, "llm_api_key", "")
+    try:
+        client, model = build_llm_client(body.provider, body.model, body.base_url, api_key)
+        client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": "ping"}],
+            max_tokens=1,
+        )
+    except Exception as exc:  # noqa: BLE001 - 测试失败要原样回界面
+        logger.warning("LLM connection test failed: %s", type(exc).__name__)
+        message = str(exc)
+        if body.api_key:
+            message = message.replace(body.api_key, "***")
+        return {"ok": False, "error": message}
+    return {"ok": True, "error": ""}
+
+
+@router.post("/clear-key")
+def clear_key(request: Request) -> dict[str, Any]:
+    """清空内存中的 Key，使后续保存/使用需要重新填写。"""
+    agent = _agent(request)
+    if hasattr(agent, "clear_llm_key"):
+        agent.clear_llm_key()
+    return _view(request)

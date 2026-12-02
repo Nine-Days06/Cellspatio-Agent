@@ -26,6 +26,39 @@ export interface SessionSummary {
   archived_at: string | null
 }
 
+export type StageStatus =
+  | 'unknown'
+  | 'pending'
+  | 'blocked'
+  | 'running'
+  | 'review'
+  | 'done'
+  | 'failed'
+
+export interface StageEntry {
+  id: string
+  label: string
+  status: StageStatus
+  updated_at: string | null
+}
+
+export interface SessionStages {
+  run_id: string | null
+  stages: StageEntry[]
+}
+
+/** GET /api/status：状态栏遥测；未知字段为 null。 */
+export interface StatusSnapshot {
+  service: 'ok'
+  model: string | null
+  model_configured: boolean
+  knowledge_backend: string | null
+  disk_free: number | null
+  disk_total: number | null
+  active_runs: number
+  active_titles: string[]
+}
+
 export interface Session {
   id: string
   title: string
@@ -113,6 +146,9 @@ export interface ChatKnowledgeEvidence {
   url?: string
   kind?: string
   source_id?: string
+  /** 本地文档中的片段位置（如字符区间/页码）。 */
+  locator?: string
+  truncated?: boolean
 }
 
 export interface ChatKnowledgeSource {
@@ -157,6 +193,8 @@ export interface ChatKnowledgeResult {
     | 'partial'
     | 'fallback_timeout'
     | 'fallback_error'
+  /** 本次检索实际命中本地资料或服务器共享文献库。 */
+  corpus?: 'local' | 'server'
 }
 
 export interface KnowledgeQAClaim {
@@ -601,4 +639,46 @@ export interface DataCardPayload {
   candidates: DataCandidate[]
   query: string
   message: string
+}
+
+export interface KnowledgeDocument {
+  doc_id: string
+  title: string
+  source_kind: 'document' | 'saved_answer' | 'run_summary'
+  project_id: string | null
+  status: 'ready' | 'failed'
+  error: string
+  size_bytes: number
+  mime_type?: string
+  created_at: string
+  indexed_at?: string
+  updated_at: string
+}
+
+export interface KnowledgeLibraryView {
+  documents: KnowledgeDocument[]
+  stats: { documents: number; ready: number; bytes: number; max_bytes: number }
+}
+
+export interface KnowledgeSettingsView {
+  backend: 'local' | 'remote' | 'off' | 'server'
+  remote_url: string
+  has_token: boolean
+}
+
+export interface LlmPreset {
+  id: string
+  label: string
+  client: 'openai' | 'zhipuai'
+  base_url: string
+  models: string[]
+}
+
+export interface LlmSettingsView {
+  provider: string
+  model: string
+  base_url: string
+  onboarded: boolean
+  configured: boolean
+  presets: LlmPreset[]
 }

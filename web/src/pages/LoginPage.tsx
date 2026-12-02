@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { AppFooter } from '@/components/AppChrome'
 import { Input } from '@/components/ui/input'
 import { ApiError, login } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
@@ -27,7 +28,21 @@ export function LoginPage() {
   }
 
   return (
-    <main className="login-page flex min-h-dvh items-center justify-center bg-background px-6 py-12 text-foreground">
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <header className="flex items-center justify-between border-b border-border px-6 py-3">
+      <span className="text-sm font-semibold">CellSpatio</span>
+      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
+        <button
+          type="button"
+          aria-label="导航：主页"
+          onClick={() => navigate('/')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          主页
+        </button>
+      </nav>
+    </header>
+    <main className="login-page flex flex-1 items-center justify-center px-6 py-12">
       <section className="w-full max-w-sm">
         <button
           type="button"
@@ -74,5 +89,7 @@ export function LoginPage() {
         </form>
       </section>
     </main>
+    <AppFooter />
+    </div>
   )
 }

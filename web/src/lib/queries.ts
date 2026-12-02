@@ -1,13 +1,20 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { fetchSidebar, listProjects, listSessions } from '@/lib/api'
+import { fetchSidebar, fetchStages, listProjects, listSessions } from '@/lib/api'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
-import type { MessagesResponse, Project, SessionSummary, SidebarResponse } from '@/lib/types'
+import type {
+  MessagesResponse,
+  Project,
+  SessionStages,
+  SessionSummary,
+  SidebarResponse,
+} from '@/lib/types'
 
 export const queryKeys = {
   sessions: () => ['sessions'] as const,
   projects: () => ['projects'] as const,
   messages: (sessionId: string) => ['messages', sessionId] as const,
   sidebar: (sessionId?: string) => ['sidebar', sessionId ?? ''] as const,
+  stages: (sessionId: string) => ['stages', sessionId] as const,
 }
 
 export function useSessions(): UseQueryResult<{ sessions: SessionSummary[] }> {
@@ -43,5 +50,14 @@ export function useSidebar(
     queryKey: queryKeys.sidebar(sessionId),
     queryFn: () => fetchSidebar(sessionId),
     refetchInterval: 30_000,
+  })
+}
+
+export function useStages(sessionId: string | null): UseQueryResult<SessionStages> {
+  return useQuery({
+    queryKey: queryKeys.stages(sessionId ?? ''),
+    queryFn: () => fetchStages(sessionId as string),
+    enabled: Boolean(sessionId),
+    staleTime: 10_000,
   })
 }

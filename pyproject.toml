@@ -26,7 +26,9 @@ dependencies = [
     "asyncpg>=0.31.0",
     "pgvector>=0.4.2",
     "argon2-cffi>=23.1.0",
+    "pypdf>=5.0.0",
     "python-multipart>=0.0.9",
+    "ollama>=0.5.4",
 ]
 
 [project.optional-dependencies]

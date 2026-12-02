@@ -22,7 +22,7 @@
 | 前端 | React 18 + Vite + TypeScript + Tailwind 4 + zustand | `web/src/pages/ChatPage.tsx`、`web/src/lib/sse.ts` |
 | 控制层 | Python，tool-calling + 意图回退 | `src/control/agent_runtime.py`、`src/control/workflow_manager.py` |
 | 分析层 | Python + subprocess Rscript | `src/analysis/sc_*.py`、`src/analysis/r_executor.py` |
-| 知识库 | LightRAG + PostgreSQL/pgvector，Ollama embedding | `src/knowledge/lightrag_client.py`、`src/knowledge/async_runtime.py` |
+| 知识库 | 桌面本地 SQLite/FTS5；服务端 LightRAG + PostgreSQL/pgvector，Ollama embedding | `src/knowledge/local_library.py`、`src/knowledge/backend.py`、`src/knowledge/lightrag_client.py` |
 | 公共证据 | 独立 FastAPI 服务 + SQLite | `src/public_api/app.py` |
 | 文献 ETL | 独立 Python 子项目 | `pubmed-etl/main.py`、`sync_pubmed.py` |
 

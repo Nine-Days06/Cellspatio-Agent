@@ -40,6 +40,24 @@ PG 后端 LightRAG 的连接池、事件循环和 workspace 是进程级共享�
   `KB_AUTO_INGEST=1` 开启。
 - 问答需要 Ollama embedding 与一个 LLM 供应商；只做受控单细胞 QC → marker 可以离线。
 
+## 本地私有库与远程检索
+
+桌面端默认使用本地 SQLite 库，不依赖 LightRAG/PG，也不把正文发往服务器：
+
+| 路径 | 职责 |
+|---|---|
+| `src/knowledge/backend.py` | 检索接缝：`SearchRequest`、`SelectableKnowledgeSearchBackend`、local/remote/off/server 实现 |
+| `src/knowledge/local_library.py` | 本地导入、切分、FTS 索引、三档检索、运行摘要、清空 |
+| `src/knowledge/settings.py` | `local/remote/off` 设置；令牌只在进程内存，不落盘 |
+| `src/knowledge/tokens.py` | 服务端只读令牌与进程内限速；CLI 见 `python -m src.cli.knowledge_tokens` |
+| `src/api/routes_knowledge.py` | 桌面管理接口；`POST /api/knowledge/search` 只读检索 |
+
+授权路径固定为 `search_knowledge` 工具；本地检索默认不混入运行摘要，用户显式
+`include_run_memory=true` 或 `query_memory` 才查询运行记忆。远程请求体只含查询与
+分页参数，不包含本地路径、文件名、正文或样本标识。桌面令牌由 Tauri
+`save/load/clear_knowledge_token` 存入系统凭据库。服务端令牌只授予检索权限，
+不能读取会话、项目或触发分析。
+
 ## 重排
 
 - 默认不配置，未配置时检索零外部调用；配置 `KNOWLEDGE_RERANK_*` 后每轮自动重排，

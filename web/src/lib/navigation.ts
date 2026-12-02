@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-export type Route = '/' | '/login' | '/workspace'
+export type Route = '/' | '/login' | '/workspace' | '/knowledge' | '/settings'
 
 const listeners = new Set<() => void>()
 
@@ -21,8 +21,9 @@ function snapshot(): string {
   return currentPath()
 }
 
-export function navigate(path: Route): void {
-  if (currentPath() !== path) window.history.pushState({}, '', path)
+export function navigate(path: Route, search = ''): void {
+  const target = search ? `${path}?${search}` : path
+  if (currentPath() !== path) window.history.pushState({}, '', target)
   for (const listener of listeners) listener()
 }
 

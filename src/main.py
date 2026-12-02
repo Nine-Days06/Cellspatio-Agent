@@ -7,7 +7,14 @@ from typing import Any
 import src.config  # noqa: F401
 from src.analysis.r_executor import RExecutor
 from src.analysis.visualization import Visualizer
-from src.config import BASE_DIR, env_flag, get_current_llm, is_local_mode
+from src.config import (
+    BASE_DIR,
+    data_root,
+    env_flag,
+    get_current_llm,
+    is_local_mode,
+    migrate_legacy_knowledge_dir,
+)
 from src.control.agent_runtime import AgentRuntime
 from src.control.intent_parser import IntentParser
 from src.control.kg_memory import KGMemory
@@ -19,9 +26,19 @@ from src.control.workflow_manager import WorkflowManager
 from src.control.workflow_recorder import WorkflowRecorder
 from src.data.registry import FetcherRegistry
 from src.data.storage import FetcherStorage
+from src.knowledge.backend import (
+    LocalKnowledgeSearchBackend,
+    OffKnowledgeSearchBackend,
+    RemoteKnowledgeSearchBackend,
+    SelectableKnowledgeSearchBackend,
+    ServerKnowledgeSearchBackend,
+)
 from src.knowledge.knowledge_builder import KnowledgeBuilder
 from src.knowledge.lightrag_client import LightRAGClient
 from src.knowledge.llm_factory import build_embedding_func, build_llm_func
+from src.knowledge.local_library import LocalKnowledgeLibrary, default_library_path
+from src.knowledge.settings import KnowledgeSettingsStore
+from src.llm_settings import LlmSettingsStore, build_llm_client
 from src.skills.loader import SkillLoader
 from src.skills.registry import SkillRegistry
 from src.ui.analysis_roots import AnalysisRoots
@@ -37,16 +54,14 @@ class CellSpatioAgent:
     def __init__(self, config: dict[str, Any] | None = None):
         self.config = config or {}
 
-        # LLM 客户端与模型（失败回退到关键词/模板模式）
-        try:
-            llm_client, llm_model = get_current_llm()
-        except Exception as e:  # noqa: BLE001
-            logger.warning("LLM client init failed, fallback to keyword/template: %s", e)
-            llm_client, llm_model = None, "gpt-4o-mini"
-        if not llm_model:
-            llm_model = "gpt-4o-mini"
+        # 模型设置：桌面端由界面写入 llm.json，密钥来自环境变量；缺失时回退关键词/模板。
+        self.llm_settings_store = LlmSettingsStore()
+        # 会话内保存的 Key 只留内存，供后续切供应商/模型时复用；不落盘。
+        self.llm_api_key = os.environ.get("CELLSPATIO_LLM_API_KEY", "").strip()
+        llm_client, llm_model, llm_configured = self._initial_llm()
         self.llm_client = llm_client
         self.llm_model = llm_model
+        self.llm_configured = llm_configured
 
         # 初始化各个组件
         self.intent_parser = IntentParser(llm_client=llm_client, model=llm_model)
@@ -65,7 +80,14 @@ class CellSpatioAgent:
 
         # 会话库与分析产物根由应用持有，构造期注入到各消费方，避免 helper 内重复新建。
         self.session_store = SessionStore()
-        self.analysis_roots = AnalysisRoots(self.session_store, repo_root)
+        # 本地客户端的工作目录就是数据根，产物直接落 <data>/analysis，不再套一层 data。
+        local = is_local_mode()
+        self.analysis_roots = AnalysisRoots(
+            self.session_store,
+            repo_root,
+            data_root=Path.cwd() if local else None,
+            single_user=local,
+        )
 
         # P3c 记忆闭环：真实 LLM/embedding 的 KGMemory，finish_run 时增量写入。
         # 本地客户端不带 PostgreSQL，跳过 KG 记忆；所有消费方都已允许 None。
@@ -109,6 +131,25 @@ class CellSpatioAgent:
             working_dir=self.config.get("knowledge_dir", "./knowledge_base"),
             config=lightrag_config,
         )
+        self.server_knowledge_backend = ServerKnowledgeSearchBackend(self.knowledge_client)
+        self.knowledge_library: LocalKnowledgeLibrary | None = None
+        if is_local_mode():
+            migrate_legacy_knowledge_dir()
+            try:
+                self.knowledge_library = LocalKnowledgeLibrary(default_library_path())
+            except Exception as exc:  # noqa: BLE001 - 本地库故障不应阻断分析
+                logger.warning("local knowledge library init failed: %s", exc)
+        self.knowledge_settings_store = KnowledgeSettingsStore()
+        backends = {
+            "server": self.server_knowledge_backend,
+            "off": OffKnowledgeSearchBackend(),
+        }
+        if self.knowledge_library is not None:
+            backends["local"] = LocalKnowledgeSearchBackend(self.knowledge_library)
+        backends["remote"] = RemoteKnowledgeSearchBackend(self.knowledge_settings_store)
+        self.knowledge_backend = SelectableKnowledgeSearchBackend(
+            self.knowledge_settings_store.settings, backends
+        )
         self.r_executor = RExecutor()
         self.visualizer = Visualizer()
         self.r_script_generator = RScriptGenerator(llm_client=llm_client, model=llm_model)
@@ -123,7 +164,8 @@ class CellSpatioAgent:
             cards_dir=Path(__file__).resolve().parents[1] / "knowledge_base_methods_cards",
         )
 
-        self.storage = FetcherStorage(base_dir=self.config.get("data_dir", "data/raw"))
+        default_data_dir = str(data_root() / "raw") if is_local_mode() else "data/raw"
+        self.storage = FetcherStorage(base_dir=self.config.get("data_dir", default_data_dir))
         self.fetcher_registry = FetcherRegistry.build_default(storage=self.storage)
         self.knowledge_builder = KnowledgeBuilder(
             self.knowledge_client, fetcher_registry=self.fetcher_registry
@@ -166,6 +208,10 @@ class CellSpatioAgent:
             workflow_recorder=self.workflow_recorder,
             kg_query=kg_query,
             analysis_roots=self.analysis_roots,
+            knowledge_backend=self.knowledge_backend,
+            run_summary_sink=self.knowledge_library.add_run_summary
+            if self.knowledge_library
+            else None,
         )
 
         # 技能随安装目录走；repo_root 在客户端模式下是数据目录，不能用来找代码
@@ -188,6 +234,52 @@ class CellSpatioAgent:
         )
 
         logger.info("CellSpatioAgent initialized")
+
+    def _initial_llm(self) -> tuple[Any, str, bool]:
+        """按已保存设置构造客户端；无设置时沿用环境变量配置。"""
+        settings = self.llm_settings_store.get()
+        api_key = self.llm_api_key
+        if settings.provider:
+            try:
+                client, model = build_llm_client(
+                    settings.provider, settings.model, settings.base_url, api_key
+                )
+                return client, model, True
+            except Exception as e:  # noqa: BLE001 - 配置不全时仍可回退
+                logger.warning("saved LLM settings unusable: %s", e)
+        try:
+            client, model = get_current_llm()
+            return client, model or "gpt-4o-mini", True
+        except Exception as e:  # noqa: BLE001
+            logger.warning("LLM client init failed, fallback to keyword/template: %s", e)
+            return None, "gpt-4o-mini", False
+
+    def apply_llm(self, provider: str, model: str, base_url: str = "", api_key: str = "") -> None:
+        """热切换模型：重建客户端并同步所有持有客户端的组件。"""
+        key = api_key or self.llm_api_key
+        client, resolved = build_llm_client(provider, model, base_url, key)
+        self.llm_api_key = key
+        self.llm_client = client
+        self.llm_model = resolved
+        self.llm_configured = True
+        for component in (
+            self.intent_parser,
+            self.r_script_generator,
+            self.result_explainer,
+            self.code_repairer,
+            self.agent_runtime,
+        ):
+            if hasattr(component, "llm_client"):
+                component.llm_client = client
+            if hasattr(component, "model"):
+                component.model = resolved
+        logger.info("LLM switched to %s/%s", provider, resolved)
+
+    def clear_llm_key(self) -> None:
+        """清空内存中的 Key 并标记未配置；凭据库由桌面端负责删除。"""
+        self.llm_api_key = ""
+        os.environ.pop("CELLSPATIO_LLM_API_KEY", None)
+        self.llm_configured = False
 
     def execute_workflow(
         self, user_input: str, context: dict[str, Any] | None = None

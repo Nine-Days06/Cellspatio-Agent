@@ -1,0 +1,224 @@
+"""LLM 供应商预设与桌面端模型设置（供应商/模型/地址落盘，密钥不落盘）。"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from src.config import data_root
+
+# 预设参考 opencode 的多供应商模式：绝大多数是 OpenAI 兼容端点，zhipu 走官方 SDK。
+PRESETS: list[dict[str, Any]] = [
+    {
+        "id": "zhipu",
+        "label": "智谱 GLM",
+        "client": "zhipuai",
+        "base_url": "",
+        "models": ["glm-4-flash", "glm-4-plus", "glm-4-air", "glm-4.6"],
+    },
+    {
+        "id": "deepseek",
+        "label": "DeepSeek",
+        "client": "openai",
+        "base_url": "https://api.deepseek.com",
+        "models": ["deepseek-chat", "deepseek-reasoner"],
+    },
+    {
+        "id": "openai",
+        "label": "OpenAI",
+        "client": "openai",
+        "base_url": "https://api.openai.com/v1",
+        "models": ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini"],
+    },
+    {
+        "id": "moonshot",
+        "label": "Moonshot Kimi",
+        "client": "openai",
+        "base_url": "https://api.moonshot.cn/v1",
+        "models": ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
+    },
+    {
+        "id": "dashscope",
+        "label": "阿里云百炼 Qwen",
+        "client": "openai",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "models": ["qwen-max", "qwen-plus", "qwen-turbo", "qwen-long"],
+    },
+    {
+        "id": "siliconflow",
+        "label": "硅基流动 SiliconFlow",
+        "client": "openai",
+        "base_url": "https://api.siliconflow.cn/v1",
+        "models": [
+            "deepseek-ai/DeepSeek-V3",
+            "Qwen/Qwen2.5-72B-Instruct",
+            "Qwen/Qwen2.5-7B-Instruct",
+        ],
+    },
+    {
+        "id": "minimax",
+        "label": "MiniMax",
+        "client": "openai",
+        "base_url": "https://api.minimax.chat/v1",
+        "models": ["MiniMax-Text-01"],
+    },
+    {
+        "id": "openrouter",
+        "label": "OpenRouter",
+        "client": "openai",
+        "base_url": "https://openrouter.ai/api/v1",
+        "models": [
+            "openai/gpt-4o",
+            "anthropic/claude-3.5-sonnet",
+            "google/gemini-2.0-flash-001",
+            "deepseek/deepseek-chat",
+        ],
+    },
+    {
+        "id": "groq",
+        "label": "Groq",
+        "client": "openai",
+        "base_url": "https://api.groq.com/openai/v1",
+        "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
+    },
+    {
+        "id": "together",
+        "label": "Together AI",
+        "client": "openai",
+        "base_url": "https://api.together.xyz/v1",
+        "models": [
+            "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+            "Qwen/Qwen2.5-72B-Instruct-Turbo",
+        ],
+    },
+    {
+        "id": "fireworks",
+        "label": "Fireworks AI",
+        "client": "openai",
+        "base_url": "https://api.fireworks.ai/inference/v1",
+        "models": ["accounts/fireworks/models/llama-v3p3-70b-instruct"],
+    },
+    {
+        "id": "ollama",
+        "label": "本地 Ollama",
+        "client": "openai",
+        "base_url": "http://localhost:11434/v1",
+        "models": ["llama3.1", "qwen2.5", "deepseek-r1"],
+    },
+    {
+        "id": "custom",
+        "label": "自定义（OpenAI 兼容）",
+        "client": "openai",
+        "base_url": "",
+        "models": [],
+    },
+]
+
+PRESET_MAP = {preset["id"]: preset for preset in PRESETS}
+
+
+def find_preset(provider: str) -> dict[str, Any] | None:
+    """按 id 取供应商预设；未知返回 None（视为自定义 OpenAI 兼容）。"""
+    return PRESET_MAP.get((provider or "").strip())
+
+
+def build_llm_client(provider: str, model: str, base_url: str, api_key: str) -> tuple[Any, str]:
+    """按预设构造 LLM 客户端；缺密钥或自定义缺地址时抛 ValueError。"""
+    preset = find_preset(provider) or {"client": "openai", "base_url": "", "models": []}
+    resolved_model = (model or "").strip() or (preset["models"][0] if preset["models"] else "")
+    if not resolved_model:
+        raise ValueError("未指定模型")
+    if not api_key and provider != "ollama":
+        raise ValueError("未填写 API Key")
+    api_key = api_key or "ollama"  # 本地 Ollama 不校验 Key，SDK 要求非空
+
+    if preset["client"] == "zhipuai":
+        import zhipuai
+
+        return zhipuai.ZhipuAI(api_key=api_key), resolved_model
+
+    from openai import OpenAI
+
+    resolved_base = (base_url or "").strip() or preset.get("base_url", "")
+    if not resolved_base:
+        raise ValueError("自定义供应商需要填写 Base URL")
+    return OpenAI(api_key=api_key, base_url=resolved_base), resolved_model
+
+
+@dataclass
+class LlmSettings:
+    """当前生效的模型设置，仅用于界面回显与初始化。"""
+
+    provider: str = ""
+    model: str = ""
+    base_url: str = ""
+    onboarded: bool = False
+
+
+class LlmSettingsStore:
+    """JSON 落盘：供应商、模型、地址与引导完成标记；密钥不写文件。"""
+
+    def __init__(self, path: Path | str | None = None) -> None:
+        """解析路径并加载已有设置。"""
+        override = os.environ.get("CELLSPATIO_LLM_SETTINGS", "").strip()
+        self.path = Path(path or override or data_root() / "llm.json")
+        self._lock = threading.Lock()
+        self._settings = self._load()
+
+    def _load(self) -> LlmSettings:
+        """读取设置；文件缺失或损坏时返回空设置。"""
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return LlmSettings()
+        if not isinstance(payload, dict):
+            return LlmSettings()
+        return LlmSettings(
+            provider=str(payload.get("provider") or ""),
+            model=str(payload.get("model") or ""),
+            base_url=str(payload.get("base_url") or ""),
+            onboarded=bool(payload.get("onboarded")),
+        )
+
+    def get(self) -> LlmSettings:
+        """线程安全读取当前设置。"""
+        with self._lock:
+            return self._settings
+
+    def save(
+        self,
+        *,
+        provider: str | None = None,
+        model: str | None = None,
+        base_url: str | None = None,
+        onboarded: bool | None = None,
+    ) -> LlmSettings:
+        """更新并落盘设置；只写非密钥字段。"""
+        with self._lock:
+            if provider is not None:
+                self._settings.provider = provider.strip()
+            if model is not None:
+                self._settings.model = model.strip()
+            if base_url is not None:
+                self._settings.base_url = base_url.strip()
+            if onboarded is not None:
+                self._settings.onboarded = onboarded
+            self._write()
+            return self._settings
+
+    def _write(self) -> None:
+        """原子写入设置文件。"""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        payload = {
+            "provider": self._settings.provider,
+            "model": self._settings.model,
+            "base_url": self._settings.base_url,
+            "onboarded": self._settings.onboarded,
+        }
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(self.path)

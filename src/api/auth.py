@@ -31,6 +31,7 @@ _SKIP_EXACT = {
     "/api/auth/logout",
     "/api/desktop/active-runs",
     "/api/desktop/shutdown",
+    "/api/knowledge/search",
 }
 
 
@@ -195,6 +196,22 @@ class WorkspaceMiddleware(BaseHTTPMiddleware):
         if request.url.path.startswith(_SKIP_PREFIXES) or request.url.path in _SKIP_EXACT:
             return await call_next(request)
         store: SessionStore = get_store(request)
+        if desktop_mode():
+            # 桌面是单用户本地应用：没有工作区/登录/试用，直接挂唯一数据根。
+            root = Path(getattr(request.app.state, "repo_root", Path.cwd())).resolve()
+            request.state.workspace = {
+                "id": None,
+                "kind": "local",
+                "label": "",
+                "status": "active",
+                "root_path": str(root),
+                "principal_kind": "local",
+            }
+            request.state.workspace_id = None
+            store.workspace_id = None
+            request.state.principal_kind = "local"
+            request.state.workspace_expired = False
+            return await call_next(request)
         workspace, token, principal_kind, expired = _resolve_workspace(
             request, store, request.app.state.repo_root
         )

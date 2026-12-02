@@ -21,6 +21,13 @@ from src.control.kb_coverage import (
 )
 from src.control.tools import CONTINUE_TOOL_LOOP_FLAG
 from src.data.tenx import validate_tenx
+from src.knowledge.backend import (
+    KnowledgeSearchBackend,
+    SearchRequest,
+    ServerKnowledgeSearchBackend,
+    envelope_from_retrieval,
+)
+from src.knowledge.local_library import summarize_execution
 from src.schemas.workflow import AnalysisType, StepType
 from src.ui.analysis_roots import AnalysisRoots
 from src.ui.confirm_protocol import script_binding
@@ -59,9 +66,13 @@ class WorkflowManager:
         workflow_recorder=None,
         kg_query=None,
         analysis_roots: AnalysisRoots | None = None,
+        knowledge_backend: KnowledgeSearchBackend | None = None,
+        run_summary_sink=None,
     ):
         self.intent_parser = intent_parser
         self.knowledge_client = knowledge_client
+        self.knowledge_backend = knowledge_backend or ServerKnowledgeSearchBackend(knowledge_client)
+        self.run_summary_sink = run_summary_sink
         self.r_executor = r_executor
         self.visualizer = visualizer
         self.fetcher_registry = fetcher_registry
@@ -1114,6 +1125,13 @@ class WorkflowManager:
             return
         try:
             self.workflow_recorder.finish_run(run_id)
+            if self.run_summary_sink is not None and execution is not None:
+                summary = summarize_execution(execution)
+                if summary is not None:
+                    try:
+                        self.run_summary_sink(summary)
+                    except Exception as exc:  # noqa: BLE001 - 记忆写入失败不影响分析
+                        logger.warning("run summary write failed: %s", exc)
         except Exception as exc:  # noqa: BLE001 - 记录失败不能触发整轮分析重跑
             logger.error("workflow record finalize failed: %s", exc)
 
@@ -1168,23 +1186,10 @@ class WorkflowManager:
         cursor: str | None = None,
         sources_only: bool = False,
         source_id: str | None = None,
+        include_run_memory: bool = False,
+        all_projects: bool = False,
     ) -> dict[str, Any]:
         """Agent 面向的只读文献检索：返回证据与来源，不生成答案、不写运行记录。"""
-        from src.knowledge.qa import (
-            ANSWER_DEFAULT_EVIDENCE,
-            ANSWER_MAX_EVIDENCE,
-            EXHAUSTIVE_PAGE_SOURCES,
-            RETRIEVAL_CALL_FAILED,
-            RETRIEVAL_DEADLINE,
-            RETRIEVAL_INVALID_CURSOR,
-            RETRIEVAL_SERVICE_FAILURE,
-            SURVEY_DEFAULT_SOURCES,
-            SURVEY_EVIDENCE_CHARS,
-            SURVEY_MAX_EVIDENCE_PER_SOURCE,
-            SURVEY_MAX_SOURCES,
-            evidence_limit,
-            retrieve_evidence,
-        )
         from src.knowledge.rerank import build_reranker
 
         scope = str(scope or "answer").strip().lower()
@@ -1235,116 +1240,52 @@ class WorkflowManager:
                 "message": "按来源取正文时请使用 scope=exhaustive。",
                 CONTINUE_TOOL_LOOP_FLAG: True,
             }
-        if scope == "answer":
-            retrieval_kwargs: dict[str, Any] = {
-                "max_evidence": evidence_limit(
-                    max_evidence, default=ANSWER_DEFAULT_EVIDENCE, hard=ANSWER_MAX_EVIDENCE
-                ),
-                "content_chars": 0,
-            }
-        elif scope == "survey":
-            source_limit = evidence_limit(
-                max_evidence, default=SURVEY_DEFAULT_SOURCES, hard=SURVEY_MAX_SOURCES
-            )
-            retrieval_kwargs = {
-                "max_evidence": source_limit * SURVEY_MAX_EVIDENCE_PER_SOURCE,
-                "content_chars": SURVEY_EVIDENCE_CHARS,
-                "max_sources": source_limit,
-                "per_source_max": SURVEY_MAX_EVIDENCE_PER_SOURCE,
-            }
-        else:
-            retrieval_kwargs = {
-                "page_sources": evidence_limit(
-                    max_evidence,
-                    default=EXHAUSTIVE_PAGE_SOURCES,
-                    hard=EXHAUSTIVE_PAGE_SOURCES,
-                )
-            }
-        timeout = env_int("AGENT_KNOWLEDGE_TIMEOUT", 60)
-        retryable = {RETRIEVAL_CALL_FAILED, RETRIEVAL_DEADLINE, RETRIEVAL_SERVICE_FAILURE}
-        reranker = build_reranker()
-        # 服务故障重试一次；每次尝试都有自己的截止，避免一次超时吃掉全部预算。
-        retrieval = retrieve_evidence(
-            self.knowledge_client,
-            query,
-            deadline=time.monotonic() + timeout,
+        request = SearchRequest(
+            query=query,
             scope=scope,
+            max_evidence=max_evidence,
             cursor=cursor,
             sources_only=sources_only,
             source_id=source_id,
-            reranker=reranker,
-            **retrieval_kwargs,
+            project_id=None if all_projects else (context or {}).get("project_id"),
+            include_run_memory=include_run_memory,
+            deadline=time.monotonic() + env_int("AGENT_KNOWLEDGE_TIMEOUT", 60),
         )
-        if retrieval.error is not None and retrieval.error.reason in retryable:
-            retrieval = retrieve_evidence(
-                self.knowledge_client,
-                query,
-                deadline=time.monotonic() + timeout,
-                scope=scope,
-                cursor=cursor,
-                sources_only=sources_only,
-                source_id=source_id,
-                reranker=reranker,
-                **retrieval_kwargs,
-            )
-        if retrieval.error is not None:
-            if retrieval.error.reason == RETRIEVAL_INVALID_CURSOR:
-                return {
-                    "status": "error",
-                    "type": "knowledge_evidence",
-                    "query": query,
-                    "scope": scope,
-                    "evidence_count": 0,
-                    "source_count": 0,
-                    "outcome": "invalid_cursor",
-                    "message": retrieval.error.message,
-                    CONTINUE_TOOL_LOOP_FLAG: True,
-                }
-            return {
-                # error + continue_tool_loop：非终态失败，让模型据实告知不可用。
-                "status": "error",
-                "type": "knowledge_evidence",
-                "query": query,
-                "scope": scope,
-                "evidence_count": 0,
-                "source_count": 0,
-                "outcome": "knowledge_unavailable",
-                "message": "知识检索服务暂时不可用，请稍后重试。",
-                "retrieval_error_reason": retrieval.error.reason,
-                "continue_tool_loop": True,
-            }
-        result = {
-            "status": "success",
-            "type": "knowledge_evidence",
-            "query": query,
-            "scope": scope,
-            "evidence": retrieval.evidence,
-            "sources": retrieval.sources,
-            "untraceable": retrieval.untraceable,
-            "evidence_count": len(retrieval.evidence),
-            "source_count": len(retrieval.sources),
-            "has_more": retrieval.has_more,
-            "next_cursor": retrieval.next_cursor,
-            "coverage_message": retrieval.coverage_message,
-            "source_id": source_id or "",
-            "rerank_status": retrieval.rerank_status,
-            "retrieval_status": "no_results" if retrieval.no_results else "success",
-            "message": retrieval.coverage_message
-            or ("" if retrieval.evidence else "当前知识库没有检索到相关证据。"),
-            CONTINUE_TOOL_LOOP_FLAG: True,
-        }
-        if not retrieval.evidence and not (sources_only and retrieval.sources):
-            result["outcome"] = "insufficient_evidence"
-        return result
+        retrieval = self.knowledge_backend.search(request, reranker=build_reranker())
+        return envelope_from_retrieval(request, retrieval)
 
     def query_memory_for_agent(
         self, query: str, context: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        """Agent 面向的运行记忆问答入口：KGQuery → .wrroc/kg_memory 生成式查询。
+        """Agent 面向的运行记忆问答入口：KGQuery，或本地运行摘要兜底。
 
         只读操作，刻意不纳入 run 记录闭环——记录会产生「查记忆→写记忆」噪音 run。
         """
         if self.kg_query is None:
+            local = getattr(self.knowledge_backend, "backends", {}).get("local")
+            if local is not None:
+                result = local.search(
+                    SearchRequest(
+                        query=query,
+                        scope="answer",
+                        project_id=(context or {}).get("project_id"),
+                        include_run_memory=True,
+                        run_memory_only=True,
+                    )
+                )
+                if result.evidence:
+                    return {
+                        "status": "success",
+                        "type": "memory_response",
+                        "response": "\n\n".join(item["content"] for item in result.evidence[:3]),
+                        CONTINUE_TOOL_LOOP_FLAG: True,
+                    }
+                return {
+                    "status": "error",
+                    "type": "memory_response",
+                    "message": "运行记忆中没有找到相关记录。",
+                    CONTINUE_TOOL_LOOP_FLAG: True,
+                }
             return {
                 "status": "error",
                 "type": "memory_response",

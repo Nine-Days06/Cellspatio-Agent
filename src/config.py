@@ -5,8 +5,6 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-load_dotenv()
-
 logger = logging.getLogger(__name__)
 
 # ── 项目路径 ──────────────────────────────────────────────────
@@ -16,6 +14,35 @@ BASE_DIR = Path(__file__).parent.parent
 def env_flag(name: str) -> bool:
     """读取布尔环境变量：1/true/yes/on 为真。"""
     return os.environ.get(name, "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def data_root() -> Path:
+    """运行数据根目录：显式覆盖 > 本地客户端当前目录 > 项目 data 目录。
+
+    桌面 sidecar 的工作目录就是数据目录，因此本地模式直接用 cwd，避免再多一层 data。
+    """
+    override = os.environ.get("CELLSPATIO_DATA_DIR", "").strip()
+    if override:
+        return Path(override)
+    if env_flag("CELLSPATIO_LOCAL"):
+        return Path.cwd()
+    return Path.cwd() / "data"
+
+
+def migrate_legacy_knowledge_dir() -> None:
+    """旧版把知识库放在 <数据目录>/data/knowledge，桌面端迁到 <数据目录>/knowledge。"""
+    root = data_root()
+    legacy = root / "data" / "knowledge"
+    target = root / "knowledge"
+    if legacy.is_dir() and not target.exists():
+        legacy.rename(target)
+
+
+# 只从数据目录或安装目录加载 .env，避免打包版向上遍历吃到源码仓库的 .env。
+for _env_file in (data_root() / ".env", BASE_DIR / ".env"):
+    if _env_file.is_file():
+        load_dotenv(_env_file)
+        break
 
 
 def env_int(name: str, default: int, *, minimum: int = 1) -> int:

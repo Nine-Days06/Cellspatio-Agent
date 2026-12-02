@@ -497,6 +497,16 @@ def test_context_carries_history_summary_and_assets(store):
     assert [m["content"] for m in context["history"]] == ["上一答"]
 
 
+def test_context_carries_project_id(store):
+    project_id = store.create_project("项目")
+    sid = store.create_session(project_id=project_id)
+    runtime = FakeRuntime()
+
+    run_turn(FakeAgent(runtime=runtime), store, sid, "检索本项目资料", _sink())
+
+    assert runtime.calls[0]["context"]["project_id"] == project_id
+
+
 def test_compaction_result_is_written_back_to_session(store):
     sid = store.create_session()
     for i in range(5):

@@ -8,11 +8,23 @@
 
 | 路径 | 职责 |
 |---|---|
-| `web/src/pages/HomePage.tsx` | 首页：登录 / 试用 / 进入工作区；试用会先确认放弃现有临时数据 |
+| `web/src/pages/HomePage.tsx` | 启动器式首页：hosted 为登录 / 试用 / 进入工作区；桌面为「开始使用」+「本地知识库」+「设置」+ 最近项目/会话，未配置模型时提示 |
+| `web/src/pages/SettingsPage.tsx` | 统一设置：主题、数据目录与运行时、模型、知识连接；hosted 隐藏仅桌面项 |
+| `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；可跳过 |
+| `web/src/components/LlmSettingsForm.tsx` | 供应商预设 + 模型 + BaseURL + API Key，测试连接与清除 Key；桌面 Key 走凭据管理器 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
-| `web/src/pages/ChatPage.tsx` | 对话主页面 |
-| `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace` 三页切换与 popstate |
-| `web/src/components/UploadDialog.tsx` | 临时访客上传 CSV / 10x zip，前端只挡单文件 100 MB |
+| `web/src/pages/ChatPage.tsx` | 工作台：标题栏 + 图标栏 + 项目树 + 记录流 + 状态栏；桌面优先恢复上次会话 |
+| `web/src/components/AppChrome.tsx` | 共享外壳：`AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail` / `StatusBar` / `AppFooter` |
+| `web/src/lib/commands.ts` | 单一命令注册表：菜单、命令面板、全局快捷键都从这里取动作 |
+| `web/src/components/GlobalCommands.tsx` | 全局快捷键与 `cellspatio://menu` 菜单事件到命令注册表的桥接 |
+| `web/src/lib/paneLayout.ts` + `web/src/components/Splitter.tsx` | 三栏宽度夹取、持久化与拖动分隔条 |
+| `web/src/components/ContextMenu.tsx` + `InlineRename.tsx` | 右键菜单与双击/F2 行内重命名 |
+| `web/src/lib/useFileDrop.ts` + `web/src/components/DropOverlay.tsx` | 主区域全局拖放导入与覆盖层 |
+| `web/src/lib/sessionPrefs.ts` | 会话内筛选/选中阶段/检查器/滚动等界面状态持久化 |
+| `web/src/components/CommandPalette.tsx` | `Ctrl/Cmd+K` 全局命令面板：路由此地、会话/项目跳转、新建会话/项目 |
+| `web/src/pages/KnowledgePage.tsx` | 桌面本地知识库：文档统计/筛选/导入/重试/删除、清空确认、local/remote/off 设置 |
+| `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace`、`/knowledge`、`/settings` 切换与 popstate |
+| `web/src/components/UploadDialog.tsx` | 上传 CSV / 10x zip；hosted 前端只挡单文件 100 MB，桌面单用户不限 |
 | `web/src/components/` | 会话、确认卡、阶段复核、图表、Markdown 等交互组件 |
 | `web/src/components/ReasoningPanel.tsx` | 统一思考条：进行中指示、字数、预览、展开回看与耗时 |
 | `web/src/lib/http.ts` | JSON 与 SSE 共用的请求/错误解析层 |
@@ -37,7 +49,11 @@
 - 确认动作/状态必须与 `src/ui/confirm_protocol.py` 保持同步，跑
   `tests/unit/test_confirm_contract.py`。
 - 切换会话/清空状态必须经过 store 的私有 reset，避免遗漏 abort 和复位。
+- 新增动作只改 `web/src/lib/commands.ts`；菜单动作 id 必须与 Rust 菜单表一致，未知 id 安全忽略。
 - 临时工作区 410 时 `ChatPage` 必须显示“新建临时空间”；不能依赖 `/api/sidebar` 成功返回。
+  桌面单用户（`isDesktop()`）不显示到期横幅、工作区摘要与账户退出，但仍显示上传入口。
+- 桌面启动恢复只认 `cellspatio.lastSession`（仅 `window.__TAURI__` 存在时写入）；会话已删除或归档时回落到首个活动会话，不阻塞进入工作台。
+- 外壳只负责标题、导航与状态展示；页面状态（会话、运行态、证据）由页面传入，不在 `AppChrome` 里另行请求。
 - 动效统一用 `web/src/index.css` 的 `--motion-*` 令牌与 `motion-*` 语义类，只动
   `opacity`/`transform`；组件不写内联动画，也不引运行时动画库。JS 里需要时长或
   reduced-motion 判断时用 `web/src/lib/motion.ts`（`MOTION_MS` / `prefersReducedMotion`），

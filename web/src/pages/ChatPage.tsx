@@ -9,28 +9,51 @@
  * - busy 只由 endTurn / failTurn / onEnd 关闭；停止按钮与 Esc 只置 abort，
  *   文案不承诺瞬时取消（约束 3）。
  */
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Home, LogOut, Square } from 'lucide-react'
+import { ArrowUp, LogOut, Square } from 'lucide-react'
+import { APP_VERSION, AppRail, AppTitleBar, StatusBar } from '@/components/AppChrome'
+import { StageSpine } from '@/components/StageSpine'
+import { Splitter } from '@/components/Splitter'
+import { DropOverlay } from '@/components/DropOverlay'
 import { ConfirmCard } from '@/components/ConfirmCard'
+import {
+  EvidenceInspector,
+  type EvidenceSelection,
+  type InspectorEvidence,
+} from '@/components/EvidenceInspector'
 import { LocalInputDialog } from '@/components/LocalInputDialog'
 import { MessageList } from '@/components/MessageList'
 import { Sidebar } from '@/components/Sidebar'
-import { ThemeToggle } from '@/components/ThemeToggle'
 import { UploadDialog } from '@/components/UploadDialog'
 import {
   ApiError,
   confirmAction,
   createSession,
+  fetchStatus,
   logout,
   registerLocalInput,
   startNewWorkspace,
   uploadInput,
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
+import { isDesktop } from '@/lib/host'
+import type { StatusSnapshot } from '@/lib/types'
+import { pickResumeSession, readLastSession, rememberSession } from '@/lib/resume'
+import { useLastError } from '@/lib/errorLog'
 import { confirmReducer, initialConfirmState, scriptStatusForAction } from '@/lib/confirmState'
-import { queryKeys, useMessages, useProjects, useSessions, useSidebar } from '@/lib/queries'
+import {
+  queryKeys,
+  useMessages,
+  useProjects,
+  useSessions,
+  useSidebar,
+  useStages,
+} from '@/lib/queries'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
+import { clampPaneWidth, loadPaneWidths, savePaneWidths, type PaneId } from '@/lib/paneLayout'
+import { useFileDrop } from '@/lib/useFileDrop'
+import { loadSessionPrefs, saveSessionPrefs } from '@/lib/sessionPrefs'
 import {
   collectArchivedProjectIds,
   isActiveSession,
@@ -57,11 +80,11 @@ const DEFAULT_ENV: EnvStatus = {
 function workspaceSummary(workspace?: WorkspaceInfo): string {
   if (!workspace) return ''
   if (workspace.kind !== 'ephemeral') {
-    return `永久工作区${workspace.label ? ` · ${workspace.label}` : ''}`
+    return `永久工作区${workspace.label ? `（${workspace.label}）` : ''}`
   }
-  if (workspace.expired || workspace.remaining_seconds === 0) return '临时体验空间 · 已到期'
+  if (workspace.expired || workspace.remaining_seconds === 0) return '临时体验空间（已到期）'
   const hours = Math.max(1, Math.ceil((workspace.remaining_seconds ?? 0) / 3600))
-  return `临时体验空间 · 24 小时（剩余 ${hours} 小时）`
+  return `临时体验空间（24 小时，剩余 ${hours} 小时）`
 }
 
 export function ChatPage() {
@@ -102,11 +125,122 @@ export function ChatPage() {
   const projectsQuery = useProjects()
   const messagesQuery = useMessages(sessionId)
   const sidebarQuery = useSidebar(sessionId ?? undefined)
+  const stagesQuery = useStages(sessionId)
   const queryClient = useQueryClient()
   const sessions = sessionsQuery.data?.sessions ?? []
   const projects = projectsQuery.data?.projects ?? []
   const currentSession = sessions.find((s) => s.id === sessionId)
   const currentProject = projects.find((p) => p.id === currentSession?.project_id)
+  const [selectedStage, setSelectedStage] = useState<string | null>(null)
+  const [evidenceSelection, setEvidenceSelection] = useState<EvidenceSelection | null>(null)
+  const [evidencePinned, setEvidencePinned] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [inspectorVisible, setInspectorVisible] = useState(true)
+  const [importOpen, setImportOpen] = useState(false)
+  const [projectsVisible, setProjectsVisible] = useState(true)
+  const [spineVisible, setSpineVisible] = useState(true)
+  const [paneWidths, setPaneWidths] = useState(loadPaneWidths)
+  const [telemetry, setTelemetry] = useState<StatusSnapshot | null>(null)
+  const [offline, setOffline] = useState(() => !navigator.onLine)
+  const lastError = useLastError()
+
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
+
+  const resizePane = useCallback((id: PaneId, delta: number) => {
+    setPaneWidths((previous) => {
+      const next = { ...previous, [id]: clampPaneWidth(id, previous[id] + delta) }
+      savePaneWidths(next)
+      return next
+    })
+  }, [])
+
+  // 视图菜单/命令面板通过统一事件切换面板显隐。
+  useEffect(() => {
+    const onToggle = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail
+      if (detail === 'projects') setProjectsVisible((value) => !value)
+      else if (detail === 'spine') setSpineVisible((value) => !value)
+      else if (detail === 'inspector') setInspectorVisible((value) => !value)
+    }
+    window.addEventListener('cellspatio:toggle-panel', onToggle)
+    return () => window.removeEventListener('cellspatio:toggle-panel', onToggle)
+  }, [])
+
+  useEffect(() => {
+    if (!inspectorVisible) return
+    setInspectorOpen(true)
+  }, [inspectorVisible])
+
+  useEffect(() => {
+    const onImport = () => setImportOpen(true)
+    window.addEventListener('cellspatio:import', onImport)
+    return () => window.removeEventListener('cellspatio:import', onImport)
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    const load = () =>
+      void fetchStatus()
+        .then((value) => {
+          if (!cancelled) setTelemetry(value)
+        })
+        .catch(() => undefined)
+    load()
+    const timer = window.setInterval(load, 15000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return
+      const target =
+        event.key === '1'
+          ? 'pane-projects'
+          : event.key === '2'
+            ? 'pane-stream'
+            : event.key === '3'
+              ? 'pane-inspector'
+              : null
+      if (!target) return
+      event.preventDefault()
+      if (target === 'pane-projects') {
+        window.dispatchEvent(new CustomEvent('cellspatio:focus-projects'))
+      }
+      if (target === 'pane-inspector') {
+        setInspectorVisible(true)
+        setInspectorOpen(true)
+      }
+      window.requestAnimationFrame(() => document.getElementById(target)?.focus())
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const evidenceEntries = useMemo<InspectorEvidence[]>(
+    () =>
+      history.flatMap((message) =>
+        (message.results?.knowledge_evidence?.evidence ?? []).map((item) => ({
+          ...item,
+          messageId: message.id,
+        })),
+      ),
+    [history],
+  )
+  const evidenceSources = useMemo(
+    () => history.flatMap((message) => message.results?.knowledge_evidence?.sources ?? []),
+    [history],
+  )
 
   // ① 打开页面自动选中首个会话（一次性；已有活动会话时不覆盖）
   const autoSelectedRef = useRef(false)
@@ -117,13 +251,61 @@ export function ChatPage() {
     // 项目未返回前无法判断哪些会话属于归档项目，等下一次 effect
     if (!projectsQuery.data) return
     const archived = collectArchivedProjectIds(projectsQuery.data.projects)
-    const first = sessionsQuery.data?.sessions.find((session) =>
-      isActiveSession(session, archived),
-    )
+    const all = sessionsQuery.data?.sessions ?? []
+    const params = new URLSearchParams(window.location.search)
+    const requestedSession = params.get('session')
+    const requestedProject = params.get('project')
+    const requested = requestedSession
+      ? all.find((session) => session.id === requestedSession)
+      : requestedProject
+        ? all.find((session) => session.project_id === requestedProject)
+        : null
+    const saved = pickResumeSession(all, readLastSession())
+    const first =
+      (requested && isActiveSession(requested, archived) ? requested : null) ??
+      (saved && isActiveSession(saved, archived) ? saved : null) ??
+      all.find((session) => isActiveSession(session, archived))
+    if (requestedSession || requestedProject) {
+      window.history.replaceState({}, '', '/workspace')
+    }
     if (!first) return
     autoSelectedRef.current = true
     if (!useChatStore.getState().sessionId) setSession(first.id, [])
   }, [sessionsQuery.data, projectsQuery.data, setSession])
+
+  // 桌面端记住最后打开的会话，供下次启动直接续上。
+  useEffect(() => {
+    if (sessionId) rememberSession(sessionId)
+    setSelectedStage(null)
+    setEvidenceSelection(null)
+    setEvidencePinned(false)
+    setInspectorOpen(false)
+  }, [sessionId])
+
+  useEffect(() => {
+    if (evidencePinned || evidenceEntries.length === 0) return
+    const latest = evidenceEntries[evidenceEntries.length - 1]
+    setEvidenceSelection({
+      messageId: latest.messageId,
+      evidenceId: latest.evidence_id,
+    })
+  }, [evidenceEntries, evidencePinned])
+
+  const selectEvidence = useCallback((messageId: number, evidenceId: string) => {
+    setEvidenceSelection({ messageId, evidenceId })
+  }, [])
+
+  const followEvidence = useCallback(
+    (messageId: number, evidenceId: string) => {
+      if (evidencePinned) return
+      setEvidenceSelection((current) =>
+        current?.messageId === messageId && current.evidenceId === evidenceId
+          ? current
+          : { messageId, evidenceId },
+      )
+    },
+    [evidencePinned],
+  )
 
   // 会话激活边界：同一次激活只接纳一份历史；切回缓存会话时允许重新 hydrate。
   useEffect(() => {
@@ -181,7 +363,8 @@ export function ChatPage() {
     wasBusyRef.current = busy
     if (!wasBusy || busy) return
     void queryClient.invalidateQueries({ queryKey: queryKeys.sessions() })
-  }, [busy, queryClient])
+    if (sessionId) void queryClient.invalidateQueries({ queryKey: queryKeys.stages(sessionId) })
+  }, [busy, queryClient, sessionId])
 
   // ④ 请求停止（按钮 + Esc 共用）：只置 abort 与诚实文案，busy 等 onEnd 收尾
   const requestStop = useCallback(() => {
@@ -334,6 +517,29 @@ export function ChatPage() {
     queryClient.invalidateQueries({ queryKey: queryKeys.projects() })
   }, [queryClient])
 
+  useEffect(() => {
+    window.addEventListener('cellspatio:refresh-navigation', refreshNavigation)
+    return () => window.removeEventListener('cellspatio:refresh-navigation', refreshNavigation)
+  }, [refreshNavigation])
+
+  useEffect(() => {
+    const openSession = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail
+      if (id) switchTo(id)
+    }
+    const openProject = (event: Event) => {
+      const projectId = (event as CustomEvent<string>).detail
+      const first = sessions.find((session) => session.project_id === projectId)
+      if (first) switchTo(first.id)
+    }
+    window.addEventListener('cellspatio:open-session', openSession)
+    window.addEventListener('cellspatio:open-project', openProject)
+    return () => {
+      window.removeEventListener('cellspatio:open-session', openSession)
+      window.removeEventListener('cellspatio:open-project', openProject)
+    }
+  }, [sessions, switchTo])
+
   const handleCreated = useCallback(
     (session: SessionSummary) => {
       refreshNavigation()
@@ -415,11 +621,66 @@ export function ChatPage() {
   const kbStats = sidebarQuery.data?.kb_stats ?? DEFAULT_KB
   const env = sidebarQuery.data?.env ?? DEFAULT_ENV
   const workspace = sidebarQuery.data?.workspace
-  const workspaceExpired = Boolean(
-    workspace?.expired ||
-      workspace?.remaining_seconds === 0 ||
-      (sidebarQuery.error instanceof ApiError && sidebarQuery.error.status === 410),
-  )
+  const desktop = isDesktop()
+  const fileDrop = useFileDrop({
+    accept: (file) => /\.(csv|zip)$/i.test(file.name),
+    onFiles: (files) => handleUpload(files[0]),
+    rejectMessage: (file) => `只支持 CSV 或 ZIP 文件：${file.name}`,
+  })
+
+  useEffect(() => {
+    if (!desktop || !sessionId) return
+    const prefs = loadSessionPrefs(sessionId)
+    setSelectedStage(prefs.stageId)
+    setInspectorOpen(prefs.inspectorOpen)
+    setEvidencePinned(prefs.inspectorPinned)
+  }, [desktop, sessionId])
+
+  useEffect(() => {
+    if (!desktop || !sessionId) return
+    saveSessionPrefs(sessionId, {
+      ...loadSessionPrefs(sessionId),
+      stageId: selectedStage,
+      inspectorOpen,
+      inspectorPinned: evidencePinned,
+    })
+  }, [desktop, sessionId, selectedStage, inspectorOpen, evidencePinned])
+
+  useEffect(() => {
+    if (!desktop || !sessionId) return
+    const initial = loadSessionPrefs(sessionId)
+    const node = document.querySelector<HTMLElement>('[data-testid="message-list"]')
+    const restore = () => {
+      const current = document.querySelector<HTMLElement>('[data-testid="message-list"]')
+      if (!current || initial.scrollTop <= 0) return false
+      current.scrollTop = initial.scrollTop
+      return true
+    }
+    // 历史异步加载，首次挂载时列表还是空的；等子节点出现后再恢复滚动位置。
+    const observer = new MutationObserver(() => {
+      if (restore()) {
+        observer.disconnect()
+      }
+    })
+    if (!restore()) observer.observe(node ?? document.body, { childList: true, subtree: true })
+    const onScroll = () => {
+      const current = document.querySelector<HTMLElement>('[data-testid="message-list"]')
+      if (current) saveSessionPrefs(sessionId, { ...loadSessionPrefs(sessionId), scrollTop: current.scrollTop })
+    }
+    node?.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      observer.disconnect()
+      node?.removeEventListener('scroll', onScroll)
+    }
+  }, [desktop, sessionId])
+
+  const workspaceExpired =
+    !desktop &&
+    Boolean(
+      workspace?.expired ||
+        workspace?.remaining_seconds === 0 ||
+        (sidebarQuery.error instanceof ApiError && sidebarQuery.error.status === 410),
+    )
 
   async function handleNewTrial(): Promise<void> {
     await startNewWorkspace()
@@ -428,21 +689,82 @@ export function ChatPage() {
   }
 
   return (
-    <div className="workspace flex h-dvh flex-col overflow-hidden bg-background text-foreground md:flex-row">
-      <Sidebar
-        sessions={sessions}
-        projects={projects}
-        activeId={sessionId}
-        kbStats={kbStats}
-        env={env}
-        loading={sessionsQuery.isLoading}
-        onSelect={switchTo}
-        onCreated={handleCreated}
-        onDeleted={handleDeleted}
-        onArchived={handleDeleted}
-        onChanged={refreshNavigation}
+    <div
+      className="workspace relative flex h-dvh flex-col overflow-hidden bg-background text-foreground"
+      {...fileDrop.handlers}
+    >
+      <AppTitleBar
+        project={currentProject?.label}
+        session={currentSession?.title ?? '新会话'}
+        state={busy ? '正在执行' : '等待输入'}
+        stateTone={busy ? 'warn' : 'idle'}
       />
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <DropOverlay active={fileDrop.dragActive} />
+      {fileDrop.message && (
+        <div role="alert" className="border-b border-[color:var(--review)] bg-card px-3 py-1.5 text-xs">
+          {fileDrop.message}
+        </div>
+      )}
+      {offline && (
+        <div role="alert" className="border-b border-[color:var(--review)] bg-card px-3 py-1.5 text-xs">
+          网络已断开：本地分析与已有结果仍可用；知识检索不可用。
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <AppRail active="workspace" />
+      {projectsVisible && (
+        <>
+          <Sidebar
+            sessions={sessions}
+            projects={projects}
+            activeId={sessionId}
+            kbStats={kbStats}
+            env={env}
+            loading={sessionsQuery.isLoading}
+            onSelect={switchTo}
+            onCreated={handleCreated}
+            onDeleted={handleDeleted}
+            onArchived={handleDeleted}
+            onChanged={refreshNavigation}
+            style={{ width: paneWidths.projects }}
+          />
+          <Splitter
+            ariaLabel="调整项目栏宽度"
+            onResize={(delta) => resizePane('projects', delta)}
+            className="hidden min-[1360px]:block"
+          />
+        </>
+      )}
+      {spineVisible && (
+        <>
+          <StageSpine
+            stages={stagesQuery.data?.stages ?? []}
+            loading={stagesQuery.isLoading}
+            selected={selectedStage}
+            onSelect={(stage) => setSelectedStage(stage.id)}
+            style={{ width: paneWidths.spine }}
+          />
+          <Splitter
+            ariaLabel="调整阶段脊柱宽度"
+            onResize={(delta) => resizePane('spine', delta)}
+            className="hidden md:block"
+          />
+        </>
+      )}
+      <main
+        id="pane-stream"
+        tabIndex={-1}
+        className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
+        onClickCapture={(event) => {
+          const anchor = (event.target as HTMLElement).closest('a[href^="#evidence-"]')
+          const match = /^#evidence-(\d+)-(.+)$/.exec(anchor?.getAttribute('href') ?? '')
+          if (!match) return
+          event.preventDefault()
+          selectEvidence(Number(match[1]), match[2])
+          setInspectorVisible(true)
+          setInspectorOpen(true)
+        }}
+      >
         {workspaceExpired && (
           <div
             role="alert"
@@ -458,18 +780,29 @@ export function ChatPage() {
             </button>
           </div>
         )}
-        <header className="workspace-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-4 md:px-9">
+        <header className="workspace-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-2.5 md:px-7">
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-semibold tracking-tight md:text-xl" title={currentSession?.title}>{currentSession?.title ?? '新会话'}</h1>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {workspace ? `${workspaceSummary(workspace)} · ` : ''}
-              {currentProject ? `${currentProject.label} · ` : ''}
-              单细胞与时空组学分析记录{history.length > 0 && ` · ${history.length} 条记录`}
+            <p className="text-[11px] text-muted-foreground">
+              <span className="font-medium text-foreground/80">单细胞与时空组学分析记录</span>
+              {history.length > 0 && <span className="ml-2">{history.length} 条记录</span>}
+              {currentProject && <span className="ml-2">项目 {currentProject.label}</span>}
+              {workspace && !desktop && <span className="ml-2">{workspaceSummary(workspace)}</span>}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <span className="flex items-center gap-2 text-xs text-muted-foreground"><span aria-hidden="true" className={`size-1.5 rounded-full ${busy ? 'bg-primary' : 'bg-muted-foreground/50'}`} />{busy ? '正在执行' : '等待输入'}</span>
-            {workspace?.principal_kind === 'account' && (
+            {evidenceEntries.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectorVisible(true)
+                  setInspectorOpen(true)
+                }}
+                className="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground xl:hidden"
+              >
+                证据 {evidenceEntries.length}
+              </button>
+            )}
+            {!desktop && workspace?.principal_kind === 'account' && (
               <button
                 type="button"
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -487,16 +820,9 @@ export function ChatPage() {
                 defaultPath={currentProject?.root_path ?? ''}
               />
             )}
-            {workspace?.kind === 'ephemeral' && <UploadDialog onSubmit={handleUpload} />}
-            <ThemeToggle />
-            <button
-              type="button"
-              aria-label="返回主页"
-              className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-              onClick={() => navigate('/')}
-            >
-              <Home className="size-4" />
-            </button>
+            {(workspace?.kind === 'ephemeral' || desktop) && (
+              <UploadDialog open={importOpen} onOpenChange={setImportOpen} onSubmit={handleUpload} />
+            )}
           </div>
         </header>
         <MessageList
@@ -515,8 +841,11 @@ export function ChatPage() {
           hideStatus={stopping || slowHint}
           notice={notice}
           softWarn={softWarn}
+          projectId={currentSession?.project_id}
           onRetry={handleRetry}
           onStarter={(prompt) => { setInput(prompt); inputRef.current?.focus() }}
+          onSelectEvidence={selectEvidence}
+          onEvidenceInView={followEvidence}
         />
         {(scriptCard || dataCard) && (
           <div
@@ -548,6 +877,8 @@ export function ChatPage() {
           <div className="flex items-end gap-2">
             <textarea
               ref={inputRef}
+              name="message-input"
+              autoComplete="off"
               aria-label="输入你的问题"
               placeholder="描述你的数据、样本或分析目标…"
               rows={1}
@@ -589,6 +920,78 @@ export function ChatPage() {
           </div>
         </div>
       </main>
+      {inspectorVisible && evidenceEntries.length > 0 && (
+        <>
+          <Splitter
+            ariaLabel="调整证据检查器宽度"
+            onResize={(delta) => resizePane('inspector', -delta)}
+            className="hidden xl:block"
+          />
+          <EvidenceInspector
+            entries={evidenceEntries}
+            sources={evidenceSources}
+            selected={evidenceSelection}
+            onSelect={(selection) => selectEvidence(selection.messageId, selection.evidenceId)}
+            pinned={evidencePinned}
+            onTogglePin={() => setEvidencePinned((value) => !value)}
+            open={inspectorOpen}
+            onClose={() => setInspectorOpen(false)}
+            style={{ width: paneWidths.inspector, maxWidth: '92vw' }}
+          />
+        </>
+      )}
+      </div>
+      <StatusBar
+        items={[
+          {
+            ok: telemetry ? true : undefined,
+            label: telemetry ? '服务 正常' : '服务 检测中',
+            detail: telemetry ? `API 正常；活动运行 ${telemetry.active_runs} 个。` : '正在读取服务状态…',
+          },
+          {
+            ok: telemetry ? telemetry.model_configured : undefined,
+            label: `模型 ${telemetry?.model ?? '未知'}`,
+            detail: telemetry
+              ? telemetry.model_configured
+                ? `当前模型：${telemetry.model ?? '未知'}。`
+                : '尚未配置模型，回答会降级为关键词匹配。'
+              : '正在读取模型状态…',
+          },
+          {
+            ok: kbStats.initialized,
+            label: `知识库 ${kbStats.initialized ? '已初始化' : '未初始化'}`,
+            detail: `后端：${telemetry?.knowledge_backend ?? '未知'}；检索初始化：${kbStats.initialized ? '是' : '否'}。`,
+          },
+          {
+            label:
+              telemetry?.disk_free != null
+                ? `磁盘 ${(telemetry.disk_free / 1024 ** 3).toFixed(1)} GB 可用`
+                : '磁盘 未知',
+            detail:
+              telemetry?.disk_free != null && telemetry.disk_total
+                ? `数据目录所在磁盘可用 ${(telemetry.disk_free / 1024 ** 3).toFixed(1)} GB / 共 ${(telemetry.disk_total / 1024 ** 3).toFixed(0)} GB。`
+                : '无法读取磁盘信息。',
+          },
+          {
+            ok: Boolean(env.rscript),
+            label: `Rscript ${env.rscript ? '可用' : '缺失'}`,
+            detail: env.rscript ? `路径：${env.rscript}` : '未找到 Rscript，R 分析不可用。',
+          },
+          {
+            label: telemetry ? `运行 ${telemetry.active_runs}` : '运行 未知',
+            detail:
+              telemetry?.active_titles.length
+                ? telemetry.active_titles.join('\n')
+                : '当前没有运行中的分析。',
+          },
+          {
+            ok: lastError === null,
+            label: lastError ? '最近错误 1' : '最近错误 无',
+            detail: lastError ?? '没有记录到后台错误。',
+          },
+        ]}
+        right={APP_VERSION}
+      />
     </div>
   )
 }

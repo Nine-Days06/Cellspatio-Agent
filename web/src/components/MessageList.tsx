@@ -10,6 +10,7 @@ import {
 import { QcEvidence } from '@/components/QcEvidence'
 import { MarkdownMessage } from '@/components/MarkdownMessage'
 import { ReasoningPanel } from '@/components/ReasoningPanel'
+import { SaveAnswerButton } from '@/components/SaveAnswerButton'
 import { SoftWarnBanner } from '@/components/SoftWarnBanner'
 import { ToolStatus, type ToolStatusEntry } from '@/components/ToolStatus'
 import { emptyReasoning, type ReasoningState } from '@/store/chat'
@@ -36,12 +37,18 @@ export interface MessageListProps {
   hideStatus?: boolean
   notice: { kind: 'info' | 'error'; text: string } | null
   softWarn: boolean
+  /** 当前会话所属项目；保存回答时用于知识库项目过滤。 */
+  projectId?: string | null
   /** 本轮思考状态；只在内存中展示，不进入消息正文。 */
   reasoning?: ReasoningState
   onToggleReasoning?: () => void
   onRetry?: () => void
   onQcRecorded?: () => void
   onStarter?: (prompt: string) => void
+  /** 选中证据片段；与右侧检查器共用。 */
+  onSelectEvidence?: (messageId: number, evidenceId: string) => void
+  /** 片段滚入视口；检查器跟随正文。 */
+  onEvidenceInView?: (messageId: number, evidenceId: string) => void
 }
 
 /** 图表、QC 证据或待确认脚本卡片存在时，不用空消息兜底。 */
@@ -49,7 +56,7 @@ function hasContent(message: WireMessage): boolean {
   return (message.results?.charts?.length ?? 0) > 0 || Boolean(message.pending_script) || Boolean(message.results?.qc_artifacts) || Boolean(message.results?.knowledge_qa) || Boolean(message.results?.knowledge_evidence?.evidence?.length) || Boolean(message.results?.knowledge_evidence?.sources?.length)
 }
 
-function Bubble({
+function MessageRow({
   role,
   children,
   entering,
@@ -60,13 +67,13 @@ function Bubble({
   entering?: boolean
 }) {
   return (
-    <div className={cn('flex', role === 'user' && 'justify-end')} data-motion-enter={entering ? '' : undefined}>
+    <div className="flex" data-motion-enter={entering ? '' : undefined}>
       <div
         className={cn(
           'min-w-0',
           entering && 'motion-enter-up',
           role === 'user'
-            ? 'user-message max-w-[90%] rounded-2xl rounded-br-sm px-4 py-3 text-foreground'
+            ? 'w-full border-l-2 border-border py-0.5 pl-3 text-foreground'
             : 'w-full text-foreground',
         )}
       >
@@ -85,11 +92,14 @@ export function MessageList({
   hideStatus = false,
   notice,
   softWarn,
+  projectId,
   reasoning = NO_REASONING,
   onToggleReasoning = noop,
   onRetry,
   onQcRecorded,
   onStarter,
+  onSelectEvidence,
+  onEvidenceInView,
 }: MessageListProps) {
   const endRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -106,20 +116,32 @@ export function MessageList({
 
   /** 活动气泡完成后改由消息渲染；两边共用同一 key，落历史时不重新挂载。 */
   /** 历史与活动气泡放进同一数组，活动气泡独占一个常量 key。 */
-  const bubbles: ReactNode[] = messages.map((message) => {
+  const bubbles: ReactNode[] = messages.map((message, index) => {
     const messageReasoning =
       message.role === 'assistant' &&
       hasReasoning &&
       message.id === reasoning.messageId
     const knowledge = message.results?.knowledge_evidence
+    const question =
+      message.role === 'assistant'
+        ? messages
+            .slice(0, index)
+            .reverse()
+            .find((item) => item.role === 'user')?.content
+        : undefined
     const empty =
       !message.content.trim() &&
       !hasContent(message) &&
       !messageReasoning &&
       message.role === 'assistant'
+    const knowledgeEmpty =
+      knowledge !== undefined &&
+      knowledge.evidence.length === 0 &&
+      knowledge.sources.length === 0 &&
+      knowledge.claims.length === 0
     const fresh = historyReady && message.role === 'user' && message.id < 0
     return (
-      <Bubble
+      <MessageRow
         key={`${message.id}-${message.seq}`}
         role={message.role}
         entering={fresh}
@@ -173,19 +195,39 @@ export function MessageList({
             {message.results?.qc_artifacts && <QcEvidence results={message.results} sessionId={message.session_id} onRecorded={onQcRecorded} />}
             {/* 旧会话兼容：新消息一律使用 results.knowledge_evidence。 */}
             {message.results?.knowledge_qa && <KnowledgeAnswer data={message.results.knowledge_qa} text={message.content} />}
-            {knowledge && <KnowledgeEvidence data={knowledge} messageId={message.id} />}
+            {knowledge && (
+              <KnowledgeEvidence
+                data={knowledge}
+                messageId={message.id}
+                question={question}
+                answer={message.content}
+                projectId={projectId}
+                onSelectEvidence={onSelectEvidence}
+                onEvidenceInView={onEvidenceInView}
+              />
+            )}
+            {(!knowledge || knowledgeEmpty) && !empty && (
+              <SaveAnswerButton
+                question={question}
+                answer={message.content}
+                projectId={projectId}
+              />
+            )}
           </>
         ) : (
-          <div className="whitespace-pre-wrap text-sm">{message.content}</div>
+          <div>
+            <div className="mb-1 text-[10px] text-muted-foreground">你</div>
+            <div className="whitespace-pre-wrap text-[13px] text-muted-foreground">{message.content}</div>
+          </div>
         )}
-      </Bubble>
+      </MessageRow>
     )
   })
   /** 消息已接管本轮思考/正文后，活动气泡必须让位，避免同 key 并存与完成态误报「思考中」。 */
   const ownedByMessage = reasoning.messageId !== null && messages.some((m) => m.id === reasoning.messageId)
   if (!ownedByMessage && (draft.length > 0 || liveReasoning || (busy && !hideStatus))) {
     bubbles.push(
-      <Bubble key={LIVE_KEY} role="assistant" entering>
+      <MessageRow key={LIVE_KEY} role="assistant" entering>
         {liveReasoning && (
           <ReasoningPanel
             text={reasoning.text}
@@ -214,7 +256,7 @@ export function MessageList({
             )}
           </div>
         )}
-      </Bubble>,
+      </MessageRow>,
     )
   }
 
