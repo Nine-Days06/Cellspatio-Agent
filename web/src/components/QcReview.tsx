@@ -140,7 +140,7 @@ export function QcReview({ sessionId, runId, onRecorded }: { sessionId: string; 
         <div className="grid gap-3 sm:grid-cols-2">
           {fields.map(([name, label, required]) => <label key={name} className="space-y-1 text-xs">
             <span>{label}</span>
-            <Input type="number" min="0" max={name === 'percent_mt_max' ? 100 : undefined} step={name === 'percent_mt_max' ? 'any' : 1} required={required} disabled={!previewGate.available} value={values[name]} onChange={(event) => setValues({ ...values, [name]: event.target.value })} />
+            <Input name={`qc-${name}`} inputMode="decimal" type="number" min="0" max={name === 'percent_mt_max' ? 100 : undefined} step={name === 'percent_mt_max' ? 'any' : 1} required={required} disabled={!previewGate.available} value={values[name]} onChange={(event) => setValues({ ...values, [name]: event.target.value })} />
           </label>)}
         </div>
         <Button type="submit" disabled={!previewGate.allowed}>{busy ? '正在读取或执行…' : '生成排除预览'}</Button>

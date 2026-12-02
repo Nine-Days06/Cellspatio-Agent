@@ -80,11 +80,11 @@ const DEFAULT_ENV: EnvStatus = {
 function workspaceSummary(workspace?: WorkspaceInfo): string {
   if (!workspace) return ''
   if (workspace.kind !== 'ephemeral') {
-    return `永久工作区${workspace.label ? ` · ${workspace.label}` : ''}`
+    return `永久工作区${workspace.label ? `（${workspace.label}）` : ''}`
   }
-  if (workspace.expired || workspace.remaining_seconds === 0) return '临时体验空间 · 已到期'
+  if (workspace.expired || workspace.remaining_seconds === 0) return '临时体验空间（已到期）'
   const hours = Math.max(1, Math.ceil((workspace.remaining_seconds ?? 0) / 3600))
-  return `临时体验空间 · 24 小时（剩余 ${hours} 小时）`
+  return `临时体验空间（24 小时，剩余 ${hours} 小时）`
 }
 
 export function ChatPage() {
@@ -756,9 +756,10 @@ export function ChatPage() {
         <header className="workspace-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-2.5 md:px-7">
           <div className="min-w-0">
             <p className="text-[11px] text-muted-foreground">
-              {workspace && !desktop ? `${workspaceSummary(workspace)} · ` : ''}
-              {currentProject ? `${currentProject.label} · ` : ''}
-              单细胞与时空组学分析记录{history.length > 0 && ` · ${history.length} 条记录`}
+              <span className="font-medium text-foreground/80">单细胞与时空组学分析记录</span>
+              {history.length > 0 && <span className="ml-2">{history.length} 条记录</span>}
+              {currentProject && <span className="ml-2">项目 {currentProject.label}</span>}
+              {workspace && !desktop && <span className="ml-2">{workspaceSummary(workspace)}</span>}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -847,6 +848,8 @@ export function ChatPage() {
           <div className="flex items-end gap-2">
             <textarea
               ref={inputRef}
+              name="message-input"
+              autoComplete="off"
               aria-label="输入你的问题"
               placeholder="描述你的数据、样本或分析目标…"
               rows={1}

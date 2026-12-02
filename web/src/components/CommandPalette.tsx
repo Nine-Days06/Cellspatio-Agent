@@ -135,6 +135,8 @@ export function CommandPalette() {
           <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
             autoFocus
+            name="command-query"
+            autoComplete="off"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {

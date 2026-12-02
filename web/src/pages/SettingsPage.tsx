@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react'
-import { HardDrive, Palette, SlidersHorizontal, BookOpen } from 'lucide-react'
 import { AppFooter, AppRail, AppTitleBar } from '@/components/AppChrome'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { LlmSettingsForm } from '@/components/LlmSettingsForm'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { desktopInvoke, isDesktop } from '@/lib/host'
 
 /** 统一设置：主题、数据目录、模型与知识连接。 */
@@ -56,42 +54,55 @@ export function SettingsPage() {
     }
   }
 
+  const sections = desktop
+    ? [
+        { id: 'settings-appearance', label: '外观' },
+        { id: 'settings-runtime', label: '数据与运行时' },
+        { id: 'settings-model', label: '模型' },
+        { id: 'settings-knowledge', label: '知识连接' },
+      ]
+    : [{ id: 'settings-appearance', label: '外观' }]
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <AppTitleBar />
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <AppRail active="settings" />
         <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
-          <div className="mx-auto max-w-3xl space-y-4">
-            <header>
-              <p className="text-[11px] text-muted-foreground">CELLSPATIO · 设置</p>
-              <h1 className="mt-1 text-xl font-semibold tracking-tight">设置</h1>
-            </header>
+          <header className="mb-6">
+            <p className="text-[11px] text-muted-foreground">CellSpatio</p>
+            <h1 className="mt-1 text-xl font-semibold tracking-tight">设置</h1>
+          </header>
+          <div className="flex flex-col gap-8 md:flex-row">
+            <nav aria-label="设置分区" className="flex shrink-0 gap-1 overflow-x-auto md:w-44 md:flex-col">
+              {sections.map((section) => (
+                <button
+                  key={section.id}
+                  type="button"
+                  onClick={() =>
+                    document.getElementById(section.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  }
+                  className="shrink-0 rounded px-3 py-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  {section.label}
+                </button>
+              ))}
+            </nav>
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-sm">
-                  <Palette className="size-4" aria-hidden="true" />
-                  外观
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="flex items-center justify-between gap-4">
-                <p className="text-xs text-muted-foreground">浅色、深色或跟随系统；立即生效。</p>
-                <ThemeToggle />
-              </CardContent>
-            </Card>
+            <div className="max-w-xl min-w-0 flex-1 space-y-10">
+              <section id="settings-appearance" className="space-y-3">
+                <h2 className="text-sm font-semibold">外观</h2>
+                <div className="flex items-center justify-between gap-4 border-b border-border pb-4">
+                  <p className="text-xs text-muted-foreground">浅色、深色或跟随系统；立即生效。</p>
+                  <ThemeToggle />
+                </div>
+              </section>
 
-            {desktop && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-sm">
-                    <HardDrive className="size-4" aria-hidden="true" />
-                    数据与运行时
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3 text-xs">
+              {desktop && (
+                <section id="settings-runtime" className="space-y-3">
+                  <h2 className="text-sm font-semibold">数据与运行时</h2>
                   {paths ? (
-                    <>
+                    <div className="space-y-3 text-xs">
                       <div className="flex flex-wrap items-center gap-2">
                         <code
                           className="min-w-0 flex-1 truncate rounded border border-border bg-muted px-2 py-1"
@@ -113,9 +124,16 @@ export function SettingsPage() {
                         </Button>
                       </div>
                       {runtime?.python.version && (
-                        <p className="text-muted-foreground">
-                          Python {runtime.python.version} · Seurat {runtime.r.seurat ?? '未安装'}
-                        </p>
+                        <dl className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                          <div className="flex gap-1">
+                            <dt className="font-medium text-foreground">Python</dt>
+                            <dd>{runtime.python.version}</dd>
+                          </div>
+                          <div className="flex gap-1">
+                            <dt className="font-medium text-foreground">Seurat</dt>
+                            <dd>{runtime.r.seurat ?? '未安装'}</dd>
+                          </div>
+                        </dl>
                       )}
                       {runtime && (!runtime.r.present || !runtime.r.seurat) && (
                         <p className="text-destructive">
@@ -125,40 +143,31 @@ export function SettingsPage() {
                           要求：{runtime.requirements}。
                         </p>
                       )}
-                    </>
+                    </div>
                   ) : (
-                    <p className="text-muted-foreground">正在读取数据目录…</p>
+                    <p className="text-xs text-muted-foreground">正在读取数据目录…</p>
                   )}
-                  {notice && <p role="status" className="text-muted-foreground">{notice}</p>}
-                </CardContent>
-              </Card>
-            )}
+                  {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
+                </section>
+              )}
 
-            {desktop ? (
-              <>
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-sm">
-                      <SlidersHorizontal className="size-4" aria-hidden="true" />
-                      模型
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent>
+              {desktop ? (
+                <>
+                  <section id="settings-model" className="space-y-3">
+                    <h2 className="text-sm font-semibold">模型</h2>
                     <LlmSettingsForm />
-                  </CardContent>
-                </Card>
-
-                <div className="flex items-center gap-2 pt-2 text-[11px] text-muted-foreground">
-                  <BookOpen className="size-3.5" aria-hidden="true" />
-                  知识连接
-                </div>
-                <KnowledgeConnectionCard />
-              </>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                模型与知识连接由服务端管理员配置；这里只保留外观设置。
-              </p>
-            )}
+                  </section>
+                  <section id="settings-knowledge" className="space-y-3">
+                    <h2 className="text-sm font-semibold">知识连接</h2>
+                    <KnowledgeConnectionCard />
+                  </section>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  模型与知识连接由服务端管理员配置；这里只保留外观设置。
+                </p>
+              )}
+            </div>
           </div>
         </main>
       </div>

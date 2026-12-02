@@ -98,6 +98,8 @@ export function LocalInputDialog({
           <label className="block space-y-1 text-xs">
             <span>数据目录或 counts CSV 的绝对路径</span>
             <Input
+              name="local-input-path"
+              autoComplete="off"
               aria-label="本地数据目录"
               value={path}
               disabled={busy}

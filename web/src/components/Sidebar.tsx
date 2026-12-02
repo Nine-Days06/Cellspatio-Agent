@@ -269,7 +269,7 @@ export function Sidebar({
     if (usageLoading) return '正在统计占用…'
     if (usageError) return usageError
     if (!usage) return null
-    return `占用：${formatBytes(usage.bytes)} · ${usage.files.toLocaleString()} 个文件`
+    return `占用：${formatBytes(usage.bytes)}，${usage.files.toLocaleString()} 个文件`
   }
 
   function openProject(project: Project) {
@@ -634,6 +634,8 @@ export function Sidebar({
         <label className="mt-2 flex h-11 items-center gap-2 rounded-[4px] border border-border bg-background px-2 focus-within:ring-2 focus-within:ring-ring md:h-7">
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
+            name="session-search"
+            autoComplete="off"
             aria-label="搜索会话"
             placeholder="搜索会话"
             type="search"
@@ -987,6 +989,8 @@ export function Sidebar({
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             项目名
             <input
+              name="project-label"
+              autoComplete="off"
               aria-label="项目名"
               value={editLabel}
               onChange={(event) => setEditLabel(event.target.value)}
@@ -996,6 +1000,8 @@ export function Sidebar({
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             工作目录（可空）
             <input
+              name="project-root"
+              autoComplete="off"
               aria-label="工作目录"
               value={editRoot}
               onChange={(event) => setEditRoot(event.target.value)}
@@ -1037,6 +1043,8 @@ export function Sidebar({
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             项目名
             <input
+              name="new-project-label"
+              autoComplete="off"
               aria-label="新项目名"
               value={projectLabel}
               onChange={(event) => setProjectLabel(event.target.value)}
@@ -1046,6 +1054,8 @@ export function Sidebar({
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             工作目录（可空）
             <input
+              name="new-project-root"
+              autoComplete="off"
               aria-label="新项目工作目录"
               value={projectRoot}
               onChange={(event) => setProjectRoot(event.target.value)}
@@ -1075,6 +1085,8 @@ export function Sidebar({
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
           会话标题
           <Input
+            name="session-title"
+            autoComplete="off"
             aria-label="会话标题"
             value={renameTitle}
             onChange={(event) => setRenameTitle(event.target.value)}

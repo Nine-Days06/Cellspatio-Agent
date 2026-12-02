@@ -136,6 +136,8 @@ export function DataTable<T>({
       <div className="flex flex-wrap items-center gap-2">
         <input
           type="search"
+          name="table-filter"
+          autoComplete="off"
           value={globalFilter}
           onChange={(event) => setGlobalFilter(event.target.value)}
           placeholder={filterPlaceholder}

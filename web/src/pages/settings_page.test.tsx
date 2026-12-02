@@ -64,14 +64,14 @@ describe('SettingsPage', () => {
   it('同页提供主题、模型与知识连接', async () => {
     window.__TAURI__ = { core: { invoke: vi.fn().mockResolvedValue(undefined) } }
     render(<SettingsPage />)
-    expect(screen.getByText('外观')).toBeInTheDocument()
+    expect(screen.getAllByText('外观').length).toBeGreaterThan(0)
     expect(await screen.findByText('知识后端')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '保存设置' })).toBeInTheDocument()
   })
 
   it('hosted 只保留外观设置', async () => {
     render(<SettingsPage />)
-    expect(screen.getByText('外观')).toBeInTheDocument()
+    expect(screen.getAllByText('外观').length).toBeGreaterThan(0)
     expect(screen.queryByText('知识后端')).not.toBeInTheDocument()
     expect(screen.queryByText('数据与运行时')).not.toBeInTheDocument()
   })

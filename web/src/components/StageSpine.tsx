@@ -96,7 +96,7 @@ export function StageSpine({
                   </span>
                   <span className="mt-0.5 flex items-center gap-1 text-[10px]">
                     {STATUS_LABEL[stage.status]}
-                    {stage.updated_at && <span>· {shortTime(stage.updated_at)}</span>}
+                    {stage.updated_at && <span className="ml-1">{shortTime(stage.updated_at)}</span>}
                   </span>
                 </span>
               </button>

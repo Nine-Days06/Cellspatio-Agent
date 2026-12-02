@@ -65,7 +65,7 @@ export function DesktopStartup({ onReady }: { onReady: () => void }) {
   return (
     <main className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
       <section className="w-full max-w-xl rounded-xl border border-border bg-card p-8 shadow-sm">
-        <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">CellSpatio</p>
+        <p className="text-[11px] text-muted-foreground">CellSpatio</p>
         <h1 className="mt-3 text-2xl font-semibold">正在启动本地分析服务</h1>
         {error ? (
           <>

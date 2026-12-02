@@ -116,7 +116,10 @@ export function KnowledgeConnectionCard() {
             <label className="space-y-1 text-sm">
               <span>服务器地址</span>
               <input
-                className="w-full rounded-md border bg-background px-3 py-2"
+                name="knowledge-remote-url"
+                autoComplete="url"
+                inputMode="url"
+                className="w-full rounded-md border bg-background px-3 py-2 text-foreground"
                 value={remoteUrl}
                 onChange={(event) => setRemoteUrl(event.target.value)}
                 placeholder="https://example.com"
@@ -125,11 +128,13 @@ export function KnowledgeConnectionCard() {
             <label className="space-y-1 text-sm">
               <span>知识令牌</span>
               <input
-                className="w-full rounded-md border bg-background px-3 py-2"
+                name="knowledge-token"
+                autoComplete="new-password"
+                className="w-full rounded-md border bg-background px-3 py-2 text-foreground"
                 type="password"
                 value={token}
                 onChange={(event) => setToken(event.target.value)}
-                placeholder={settings?.has_token ? '已保存在系统凭据库' : 'kb_...'}
+                placeholder={settings?.has_token ? '已保存在系统凭据库' : 'kb_…'}
               />
             </label>
           </div>

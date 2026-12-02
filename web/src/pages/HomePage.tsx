@@ -177,10 +177,10 @@ export function HomePage() {
         {fileDrop.message}
       </div>
     )}
-    <main className="home-page relative flex flex-1 items-start justify-center overflow-hidden px-6 py-14 md:py-20">
+    <main className="home-page relative flex flex-1 items-start justify-start overflow-hidden px-6 py-12 md:px-10">
       <section className="relative w-full max-w-3xl">
-        <p className="text-[11px] text-muted-foreground">CELLSPATIO · 单细胞与空间组学工作台</p>
-        <h1 className="mt-3 max-w-2xl text-2xl leading-tight font-semibold tracking-tight md:text-3xl">
+        <p className="text-[11px] text-muted-foreground">单细胞与空间组学工作台</p>
+        <h1 className="mt-2 max-w-2xl text-2xl leading-tight font-semibold tracking-tight">
           继续你的分析
         </h1>
         <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">

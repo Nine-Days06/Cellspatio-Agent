@@ -174,7 +174,7 @@ export function KnowledgePage() {
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-6 py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Local library</p>
+          <p className="text-[11px] text-muted-foreground">本地资料库</p>
           <h1 className="text-2xl font-semibold">本地知识库</h1>
         </div>
         <div className="flex gap-2">
@@ -210,7 +210,8 @@ export function KnowledgePage() {
           <CardTitle className="flex items-center gap-2"><Database className="h-4 w-4" /> 文档</CardTitle>
           <div className="flex gap-2">
             <select
-              className="rounded-md border bg-background px-2 text-sm"
+              name="knowledge-project-filter"
+              className="rounded-md border bg-background px-2 text-sm text-foreground"
               value={projectFilter}
               onChange={(event) => setProjectFilter(event.target.value)}
               aria-label="按项目筛选"
@@ -225,6 +226,8 @@ export function KnowledgePage() {
             <input
               ref={fileRef}
               type="file"
+              name="knowledge-files"
+              autoComplete="off"
               multiple
               accept=".md,.markdown,.txt,.csv,.pdf,.docx"
               className="hidden"
@@ -244,8 +247,11 @@ export function KnowledgePage() {
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{document.title}</p>
                 <p className="text-xs text-muted-foreground">
-                  {document.source_kind === 'run_summary' ? '运行记忆' : document.source_kind === 'saved_answer' ? '已保存回答' : '本地资料'}
-                  {document.project_id ? ` · 项目 ${document.project_id.slice(0, 8)}` : ''} · {bytesText(document.size_bytes)}
+                  <span className="font-medium text-foreground/80">
+                    {document.source_kind === 'run_summary' ? '运行记忆' : document.source_kind === 'saved_answer' ? '已保存回答' : '本地资料'}
+                  </span>
+                  <span className="ml-2">大小 {bytesText(document.size_bytes)}</span>
+                  {document.project_id && <span className="ml-2">项目 {document.project_id.slice(0, 8)}</span>}
                 </p>
                 {document.status === 'failed' && <p className="text-xs text-destructive">{document.error}</p>}
               </div>

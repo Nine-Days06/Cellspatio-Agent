@@ -38,7 +38,8 @@ describe('EvidenceInspector', () => {
       />,
     )
 
-    expect(screen.getByText('1 个来源 · 2 条片段')).toBeInTheDocument()
+    expect(screen.getByText('来源 1')).toBeInTheDocument()
+    expect(screen.getByText('片段 2')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /first snippet/ }))
     expect(onSelect).toHaveBeenCalledWith({ messageId: 1, evidenceId: 'E1' })
     fireEvent.click(screen.getByRole('button', { name: '固定' }))

@@ -157,7 +157,8 @@ export function EvidenceInspector({
           <div>
             <div className="text-xs font-medium">证据检查器</div>
             <div className="text-[11px] text-muted-foreground">
-              {groups.length} 个来源 · {entries.length} 条片段
+              <span>来源 {groups.length}</span>
+              <span className="ml-2">片段 {entries.length}</span>
             </div>
           </div>
           <div className="flex items-center gap-1">

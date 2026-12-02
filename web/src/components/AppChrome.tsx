@@ -226,7 +226,10 @@ export const APP_VERSION = 'v0.1.0'
 export function AppFooter() {
   return (
     <footer className="flex h-7 shrink-0 items-center justify-between border-t border-border bg-card px-3 text-[10.5px] text-muted-foreground">
-      <span>CellSpatio · 本地优先</span>
+      <span>
+        <span className="font-medium text-foreground">CellSpatio</span>
+        <span className="ml-2">本地优先</span>
+      </span>
       <span>{APP_VERSION}</span>
     </footer>
   )

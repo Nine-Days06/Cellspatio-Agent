@@ -67,6 +67,8 @@ export function UploadDialog({
         </DialogHeader>
         <input
           ref={inputRef}
+          name="upload-file"
+          autoComplete="off"
           aria-label="选择上传文件"
           type="file"
           accept=".csv,.zip"

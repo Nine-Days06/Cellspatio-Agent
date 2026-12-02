@@ -55,6 +55,8 @@ export function InlineRename({
     <div className={cn('flex min-w-0 flex-col gap-1', className)}>
       <input
         ref={inputRef}
+        name="inline-rename"
+        autoComplete="off"
         aria-label={ariaLabel}
         value={draft}
         disabled={pending}

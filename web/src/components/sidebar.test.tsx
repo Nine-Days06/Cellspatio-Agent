@@ -455,7 +455,7 @@ it('会话对话框显示只读占用汇总', async () => {
   fireEvent.click(screen.getByRole('button', { name: '更多 新会话' }))
   await waitFor(() =>
     expect(screen.getByTestId('session-usage')).toHaveTextContent(
-      '占用：2.0 KB · 3 个文件',
+      '占用：2.0 KB，3 个文件',
     ),
   )
 })
@@ -472,7 +472,7 @@ it('项目对话框显示只读占用汇总', async () => {
   fireEvent.click(screen.getByRole('button', { name: '项目操作 肝项目组' }))
   await waitFor(() =>
     expect(screen.getByTestId('project-usage')).toHaveTextContent(
-      '占用：1.0 KB · 1 个文件',
+      '占用：1.0 KB，1 个文件',
     ),
   )
 })

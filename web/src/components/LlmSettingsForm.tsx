@@ -98,7 +98,8 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
       <label className="block space-y-1">
         <span>供应商</span>
         <select
-          className="w-full rounded-md border bg-background px-3 py-2"
+          name="llm-provider"
+          className="w-full rounded-md border bg-background px-3 py-2 text-foreground"
           value={provider}
           onChange={(event) => chooseProvider(event.target.value)}
         >
@@ -112,7 +113,9 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
       <label className="block space-y-1">
         <span>模型</span>
         <input
-          className="w-full rounded-md border bg-background px-3 py-2"
+          name="llm-model"
+          autoComplete="off"
+          className="w-full rounded-md border bg-background px-3 py-2 text-foreground"
           list="llm-model-options"
           value={model}
           onChange={(event) => setModel(event.target.value)}
@@ -127,7 +130,10 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
       <label className="block space-y-1">
         <span>Base URL{provider === 'custom' ? '（必填，OpenAI 兼容）' : '（可覆盖）'}</span>
         <input
-          className="w-full rounded-md border bg-background px-3 py-2"
+          name="llm-base-url"
+          autoComplete="url"
+          inputMode="url"
+          className="w-full rounded-md border bg-background px-3 py-2 text-foreground"
           value={baseUrl}
           onChange={(event) => setBaseUrl(event.target.value)}
           placeholder={activePreset?.base_url || 'https://your-endpoint/v1'}
@@ -136,11 +142,13 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
       <label className="block space-y-1">
         <span>API Key</span>
         <input
-          className="w-full rounded-md border bg-background px-3 py-2"
+          name="llm-api-key"
+          autoComplete="new-password"
+          className="w-full rounded-md border bg-background px-3 py-2 text-foreground"
           type="password"
           value={apiKey}
           onChange={(event) => setApiKey(event.target.value)}
-          placeholder={view?.configured ? '已配置（留空沿用当前 Key）' : 'sk-...'}
+          placeholder={view?.configured ? '已配置（留空沿用当前 Key）' : 'sk-…'}
         />
       </label>
       <div className="flex flex-wrap gap-2">
