@@ -2,11 +2,12 @@
  *
  * 只负责表现与导航；业务状态由各页面传入，避免外壳复制页面状态。
  */
-import { BookOpen, FolderTree, LayoutPanelLeft, Settings } from 'lucide-react'
+import { BookOpen, FolderTree, LayoutPanelLeft, Minus, Settings, Square, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { navigate } from '@/lib/navigation'
 import { clearError } from '@/lib/errorLog'
+import { desktopInvoke, isDesktop } from '@/lib/host'
 import { cn } from '@/lib/utils'
 
 export type RailSection = 'workspace' | 'knowledge' | 'settings'
@@ -22,8 +23,12 @@ export function AppTitleBar({
   state?: string
   stateTone?: 'ok' | 'warn' | 'idle'
 }) {
+  const desktop = isDesktop()
   return (
-    <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-card px-3">
+    <header
+      data-tauri-drag-region
+      className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-card px-3 select-none"
+    >
       <button
         type="button"
         aria-label="返回主页"
@@ -58,6 +63,34 @@ export function AppTitleBar({
       )}
       <div className="ml-auto flex items-center gap-1">
         <ThemeToggle />
+        {desktop && (
+          <div className="ml-1 flex items-center">
+            <button
+              type="button"
+              aria-label="最小化"
+              onClick={() => void desktopInvoke('window_minimize').catch(() => undefined)}
+              className="grid size-8 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <Minus className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="最大化"
+              onClick={() => void desktopInvoke('window_toggle_maximize').catch(() => undefined)}
+              className="grid size-8 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <Square className="size-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="关闭"
+              onClick={() => void desktopInvoke('window_close').catch(() => undefined)}
+              className="grid size-8 place-items-center rounded-sm text-muted-foreground hover:bg-[color:var(--review)] hover:text-white"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   )

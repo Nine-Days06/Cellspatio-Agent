@@ -285,6 +285,50 @@ fn clear_llm_key() -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn window_toggle_maximize(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.is_maximized().map_err(|error| error.to_string())? {
+        window.unmaximize().map_err(|error| error.to_string())
+    } else {
+        window.maximize().map_err(|error| error.to_string())
+    }
+}
+
+#[tauri::command]
+fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|error| error.to_string())
+}
+
+/// 窗口尺寸/位置记忆：写入数据目录的 window.json，便携版与安装版都生效。
+fn load_window_rect(data_dir: &Path) -> Option<(f64, f64, f64, f64)> {
+    let text = fs::read_to_string(data_dir.join("window.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some((
+        value.get("width")?.as_f64()?,
+        value.get("height")?.as_f64()?,
+        value.get("x")?.as_f64()?,
+        value.get("y")?.as_f64()?,
+    ))
+}
+
+fn save_window_rect(window: &tauri::Window, data_dir: &Path) {
+    let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+        return;
+    };
+    let value = json!({
+        "width": size.width,
+        "height": size.height,
+        "x": position.x,
+        "y": position.y,
+    });
+    let _ = fs::write(data_dir.join("window.json"), value.to_string());
+}
+
 fn open_directory(path: &Path) -> Result<(), String> {
     if !path.is_dir() {
         return Err(format!("目录不存在：{}", path.display()));
@@ -405,7 +449,10 @@ pub fn run() {
             load_knowledge_token,
             clear_knowledge_token,
             save_llm_key,
-            clear_llm_key
+            clear_llm_key,
+            window_minimize,
+            window_toggle_maximize,
+            window_close
         ])
         .setup(|app| {
             let port = free_port().map_err(std::io::Error::other)?;
@@ -467,12 +514,19 @@ pub fn run() {
             });
             let webview_data = manager.data_dir().join("webview");
             fs::create_dir_all(&webview_data).map_err(std::io::Error::other)?;
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+            let mut window_builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("CellSpatio")
-                .inner_size(1280.0, 860.0)
+                .decorations(false)
+                .min_inner_size(1024.0, 700.0)
                 .data_directory(webview_data)
-                .initialization_script(bridge_script(port, &token))
-                .build()?;
+                .initialization_script(bridge_script(port, &token));
+            window_builder = match load_window_rect(&manager.data_dir()) {
+                Some((width, height, x, y)) => window_builder
+                    .inner_size(width, height)
+                    .position(x, y),
+                None => window_builder.inner_size(1280.0, 860.0),
+            };
+            window_builder.build()?;
             if manager.spec().python.is_file() {
                 std::thread::spawn(move || {
                     manager.log_event("starting sidecar");
@@ -499,6 +553,7 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 let manager = &window.state::<DesktopState>().manager;
+                save_window_rect(window, &manager.data_dir());
                 if manager.active_run_count() > 0 && !confirm_exit() {
                     api.prevent_close();
                 }
