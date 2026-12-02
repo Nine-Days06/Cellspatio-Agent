@@ -26,7 +26,7 @@ export function AppTitleBar({
   const desktop = isDesktop()
   return (
     <header
-      data-tauri-drag-region
+      data-tauri-drag-region="deep"
       className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-card px-3 select-none"
     >
       <button

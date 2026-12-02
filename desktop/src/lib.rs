@@ -95,6 +95,7 @@ fn iter_menu_items() -> impl Iterator<Item = &'static MenuItemDef> {
 }
 
 /// 所有菜单动作 id（含 Rust 原生动作），用于唯一性与完整性测试。
+#[cfg(test)]
 fn all_menu_item_ids() -> Vec<&'static str> {
     iter_menu_items().map(|item| item.id).collect()
 }
