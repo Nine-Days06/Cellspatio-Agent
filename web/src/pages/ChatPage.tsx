@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, LogOut, Square } from 'lucide-react'
-import { AppRail, AppTitleBar, StatusBar } from '@/components/AppChrome'
+import { APP_VERSION, AppRail, AppTitleBar, StatusBar } from '@/components/AppChrome'
 import { StageSpine } from '@/components/StageSpine'
 import { ConfirmCard } from '@/components/ConfirmCard'
 import {
@@ -846,7 +846,7 @@ export function ChatPage() {
             detail: lastError ?? '没有记录到后台错误。',
           },
         ]}
-        right="v0.1.0"
+        right={APP_VERSION}
       />
     </div>
   )

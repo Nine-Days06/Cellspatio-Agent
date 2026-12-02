@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { AppFooter } from '@/components/AppChrome'
 import { Input } from '@/components/ui/input'
 import { ApiError, login } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
@@ -27,7 +28,8 @@ export function LoginPage() {
   }
 
   return (
-    <main className="login-page flex min-h-dvh items-center justify-center bg-background px-6 py-12 text-foreground">
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <main className="login-page flex flex-1 items-center justify-center px-6 py-12">
       <section className="w-full max-w-sm">
         <button
           type="button"
@@ -74,5 +76,7 @@ export function LoginPage() {
         </form>
       </section>
     </main>
+    <AppFooter />
+    </div>
   )
 }

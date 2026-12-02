@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -20,7 +20,21 @@ function MarkerTable({ source, attemptId }: { source: Source; attemptId: string 
   const [loading, setLoading] = useState(true)
   const [detail, setDetail] = useState<MarkerCandidate | null>(null)
   const [error, setError] = useState('')
+  const detailRef = useRef<HTMLElement>(null)
+  const restoreFocusRef = useRef<HTMLElement | null>(null)
   const { sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId } = source
+  useEffect(() => {
+    if (!detail) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDetail(null)
+    }
+    window.addEventListener('keydown', onKey)
+    detailRef.current?.querySelector<HTMLElement>('button')?.focus()
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      restoreFocusRef.current?.focus()
+    }
+  }, [detail])
   useEffect(() => {
     let ignore = false
     setRows([]); setTotal(null); setDetail(null); setError(''); setLoading(true)
@@ -101,24 +115,44 @@ function MarkerTable({ source, attemptId }: { source: Source; attemptId: string 
       loading={loading}
       filterPlaceholder="筛选簇、symbol 或统计值…"
       emptyText={loading ? '读取候选表…' : '没有候选'}
-      onOpenRow={setDetail}
+      onOpenRow={(row) => {
+        restoreFocusRef.current = document.activeElement as HTMLElement | null
+        setDetail(row)
+      }}
     />
     <p className="text-xs text-muted-foreground">表头固定，列宽可拖动；上下键移动行，Enter 或双击查看完整元数据。</p>
     {detail && (
-      <div role="region" aria-label="marker 行详情" className="rounded-md border border-border bg-muted/30 p-2 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-medium">簇 {detail.cluster_id} · {detail.symbol}</span>
-          <button type="button" className="rounded px-2 py-0.5 hover:bg-muted" onClick={() => setDetail(null)}>关闭</button>
-        </div>
-        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-          {Object.entries(detail).map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="font-mono text-muted-foreground">{key}</dt>
-              <dd className="break-all">{String(value)}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
+      <>
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/20"
+          onClick={() => setDetail(null)}
+        />
+        <aside
+          ref={detailRef}
+          aria-label="marker 行详情"
+          className="fixed inset-y-0 right-0 z-50 flex w-[min(360px,92vw)] flex-col border-l border-border bg-card text-xs shadow-xl"
+        >
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+            <span className="font-medium">簇 {detail.cluster_id} · {detail.symbol}</span>
+            <button
+              type="button"
+              className="rounded px-2 py-0.5 hover:bg-muted"
+              onClick={() => setDetail(null)}
+            >
+              关闭
+            </button>
+          </div>
+          <dl className="grid min-h-0 flex-1 grid-cols-[auto_1fr] content-start gap-x-3 gap-y-1 overflow-auto p-3">
+            {Object.entries(detail).map(([key, value]) => (
+              <div key={key} className="contents">
+                <dt className="font-mono text-muted-foreground">{key}</dt>
+                <dd className="break-all">{String(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </aside>
+      </>
     )}
   </div>
 }

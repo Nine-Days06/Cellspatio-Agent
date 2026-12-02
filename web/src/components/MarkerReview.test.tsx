@@ -216,4 +216,17 @@ describe('聚类接受与 marker 独立授权', () => {
     expect(screen.getByRole('button', { name: '记录 marker 接受' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '记录 marker 拒绝' })).toBeDisabled()
   })
+
+  it('行详情在右侧检查器打开，Esc 关闭且表格保留', async () => {
+    vi.mocked(fetchMarkers).mockResolvedValue(completed)
+    render(<MarkerReview {...source} revision={12} />)
+    await screen.findByText('A_B')
+    const grid = screen.getByRole('grid', { name: '数据表' })
+    fireEvent.click(screen.getByText('A_B'))
+    fireEvent.keyDown(grid, { key: 'Enter' })
+    expect(screen.getByLabelText('marker 行详情')).toBeInTheDocument()
+    expect(screen.getAllByText('A_B').length).toBeGreaterThan(0)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByLabelText('marker 行详情')).not.toBeInTheDocument()
+  })
 })

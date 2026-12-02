@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { HardDrive, Palette, SlidersHorizontal, BookOpen } from 'lucide-react'
-import { AppRail, AppTitleBar } from '@/components/AppChrome'
+import { AppFooter, AppRail, AppTitleBar } from '@/components/AppChrome'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { LlmSettingsForm } from '@/components/LlmSettingsForm'
 import { ThemeToggle } from '@/components/ThemeToggle'
@@ -162,6 +162,7 @@ export function SettingsPage() {
           </div>
         </main>
       </div>
+      <AppFooter />
     </div>
   )
 }

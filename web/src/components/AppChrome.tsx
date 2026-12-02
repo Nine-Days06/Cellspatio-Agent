@@ -185,3 +185,16 @@ export function StatusBar({ items, right }: { items: StatusItem[]; right?: strin
     </footer>
   )
 }
+
+/** 版本号唯一来源；页脚与工作台状态栏共用。 */
+export const APP_VERSION = 'v0.1.0'
+
+/** 非工作台页面的轻量页脚，保证每个路由都有 contentinfo。 */
+export function AppFooter() {
+  return (
+    <footer className="flex h-7 shrink-0 items-center justify-between border-t border-border bg-card px-3 text-[10.5px] text-muted-foreground">
+      <span>CellSpatio · 本地优先</span>
+      <span>{APP_VERSION}</span>
+    </footer>
+  )
+}

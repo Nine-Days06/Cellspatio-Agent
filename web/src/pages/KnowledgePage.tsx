@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Database, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { AppFooter } from '@/components/AppChrome'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
@@ -123,7 +124,8 @@ export function KnowledgePage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-6 px-6 py-8">
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-6 py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Local library</p>
@@ -231,5 +233,7 @@ export function KnowledgePage() {
         </DialogContent>
       </Dialog>
     </main>
+    <AppFooter />
+    </div>
   )
 }

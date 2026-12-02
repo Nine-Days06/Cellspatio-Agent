@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, Database, FolderOpen, LogIn, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { AppFooter } from '@/components/AppChrome'
 import {
   Dialog,
   DialogContent,
@@ -120,7 +121,8 @@ export function HomePage() {
   }
 
   return (
-    <main className="home-page relative flex min-h-dvh items-start justify-center overflow-hidden bg-background px-6 py-14 text-foreground md:py-20">
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <main className="home-page relative flex flex-1 items-start justify-center overflow-hidden px-6 py-14 md:py-20">
       <section className="relative w-full max-w-3xl">
         <p className="text-[11px] text-muted-foreground">CELLSPATIO · 单细胞与空间组学工作台</p>
         <h1 className="mt-3 max-w-2xl text-2xl leading-tight font-semibold tracking-tight md:text-3xl">
@@ -279,5 +281,7 @@ export function HomePage() {
         />
       )}
     </main>
+    <AppFooter />
+    </div>
   )
 }

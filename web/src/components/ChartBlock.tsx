@@ -141,11 +141,20 @@ export function ChartBlock({ item }: { item: ChartItem }) {
 
   if (item.type === 'image') {
     return (
-      <AnalysisImage
-        testId="chart-image"
-        src={toImageSrc(item.image_b64)}
-        alt="分析图表"
-      />
+      <div className="relative flex min-h-72 w-full items-center justify-center rounded-lg border border-border bg-white">
+        <AnalysisImage
+          testId="chart-image"
+          src={toImageSrc(item.image_b64)}
+          alt="分析图表"
+        />
+        <a
+          href={toImageSrc(item.image_b64)}
+          download="chart.png"
+          className="absolute right-2 top-2 rounded border border-border bg-card px-2 py-1 text-xs hover:bg-muted"
+        >
+          导出 PNG
+        </a>
+      </div>
     )
   }
 
