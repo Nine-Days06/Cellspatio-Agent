@@ -1,6 +1,7 @@
 /** 阶段脊柱：只显示后端聚合状态，不在前端推断阶段。 */
 import { cn } from '@/lib/utils'
 import type { StageEntry, StageStatus } from '@/lib/types'
+import type { CSSProperties } from 'react'
 
 const STATUS_LABEL: Record<StageStatus, string> = {
   unknown: '未知',
@@ -35,15 +36,18 @@ export function StageSpine({
   loading,
   selected,
   onSelect,
+  style,
 }: {
   stages: StageEntry[]
   loading: boolean
   selected: string | null
   onSelect: (stage: StageEntry) => void
+  style?: CSSProperties
 }) {
   return (
     <nav
       aria-label="分析阶段"
+      style={style}
       className="hidden w-12 shrink-0 flex-col border-r border-border bg-background px-1 py-3 md:flex xl:w-[176px] xl:px-2"
     >
       <p className="px-2 pb-2 text-[10.5px] text-muted-foreground max-xl:hidden">阶段</p>

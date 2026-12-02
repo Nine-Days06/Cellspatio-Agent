@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import type { CSSProperties } from 'react'
 import { X } from 'lucide-react'
 import type { ChatKnowledgeEvidence, ChatKnowledgeSource } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -60,6 +61,7 @@ export function EvidenceInspector({
   onTogglePin,
   open,
   onClose,
+  style,
 }: {
   entries: InspectorEvidence[]
   sources: ChatKnowledgeSource[]
@@ -69,6 +71,7 @@ export function EvidenceInspector({
   onTogglePin: () => void
   open: boolean
   onClose: () => void
+  style?: CSSProperties
 }) {
   const panelRef = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -110,6 +113,7 @@ export function EvidenceInspector({
         ref={panelRef}
         id="pane-inspector"
         tabIndex={-1}
+        style={style}
         aria-label="证据检查器"
         className={cn(
           'z-50 flex w-[min(380px,92vw)] shrink-0 flex-col border-l border-border bg-card outline-none xl:static xl:z-auto xl:w-[340px] xl:translate-x-0',

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   Archive,
   ChevronDown,
@@ -51,6 +51,7 @@ export interface SidebarProps {
   onDeleted: (sessionId: string) => void
   onArchived?: (sessionId: string) => void
   onChanged?: () => void
+  style?: CSSProperties
 }
 
 function Dot({ ok, testId }: { ok: boolean; testId: string }) {
@@ -91,6 +92,7 @@ export function Sidebar({
   onDeleted,
   onArchived,
   onChanged,
+  style,
 }: SidebarProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [mobileClosing, setMobileClosing] = useState(false)
@@ -890,6 +892,7 @@ export function Sidebar({
       <aside
         id="pane-projects"
         tabIndex={-1}
+        style={style}
         className="workspace-sidebar hidden w-[17rem] shrink-0 flex-col border-r border-border outline-none min-[1360px]:flex"
       >
         {navigation}

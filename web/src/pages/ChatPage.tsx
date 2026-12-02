@@ -14,6 +14,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, LogOut, Square } from 'lucide-react'
 import { APP_VERSION, AppRail, AppTitleBar, StatusBar } from '@/components/AppChrome'
 import { StageSpine } from '@/components/StageSpine'
+import { Splitter } from '@/components/Splitter'
 import { ConfirmCard } from '@/components/ConfirmCard'
 import {
   EvidenceInspector,
@@ -49,6 +50,7 @@ import {
   useStages,
 } from '@/lib/queries'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
+import { clampPaneWidth, loadPaneWidths, savePaneWidths, type PaneId } from '@/lib/paneLayout'
 import {
   collectArchivedProjectIds,
   isActiveSession,
@@ -130,6 +132,10 @@ export function ChatPage() {
   const [evidenceSelection, setEvidenceSelection] = useState<EvidenceSelection | null>(null)
   const [evidencePinned, setEvidencePinned] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [inspectorVisible, setInspectorVisible] = useState(true)
+  const [projectsVisible, setProjectsVisible] = useState(true)
+  const [spineVisible, setSpineVisible] = useState(true)
+  const [paneWidths, setPaneWidths] = useState(loadPaneWidths)
   const [telemetry, setTelemetry] = useState<StatusSnapshot | null>(null)
   const [offline, setOffline] = useState(() => !navigator.onLine)
   const lastError = useLastError()
@@ -142,6 +148,26 @@ export function ChatPage() {
       window.removeEventListener('online', update)
       window.removeEventListener('offline', update)
     }
+  }, [])
+
+  const resizePane = useCallback((id: PaneId, delta: number) => {
+    setPaneWidths((previous) => {
+      const next = { ...previous, [id]: clampPaneWidth(id, previous[id] + delta) }
+      savePaneWidths(next)
+      return next
+    })
+  }, [])
+
+  // 视图菜单/命令面板通过统一事件切换面板显隐。
+  useEffect(() => {
+    const onToggle = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail
+      if (detail === 'projects') setProjectsVisible((value) => !value)
+      else if (detail === 'spine') setSpineVisible((value) => !value)
+      else if (detail === 'inspector') setInspectorVisible((value) => !value)
+    }
+    window.addEventListener('cellspatio:toggle-panel', onToggle)
+    return () => window.removeEventListener('cellspatio:toggle-panel', onToggle)
   }, [])
 
   useEffect(() => {
@@ -176,7 +202,10 @@ export function ChatPage() {
       if (target === 'pane-projects') {
         window.dispatchEvent(new CustomEvent('cellspatio:focus-projects'))
       }
-      if (target === 'pane-inspector') setInspectorOpen(true)
+      if (target === 'pane-inspector') {
+        setInspectorVisible(true)
+        setInspectorOpen(true)
+      }
       window.requestAnimationFrame(() => document.getElementById(target)?.focus())
     }
     window.addEventListener('keydown', onKey)
@@ -607,25 +636,45 @@ export function ChatPage() {
       )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <AppRail active="workspace" />
-      <Sidebar
-        sessions={sessions}
-        projects={projects}
-        activeId={sessionId}
-        kbStats={kbStats}
-        env={env}
-        loading={sessionsQuery.isLoading}
-        onSelect={switchTo}
-        onCreated={handleCreated}
-        onDeleted={handleDeleted}
-        onArchived={handleDeleted}
-        onChanged={refreshNavigation}
-      />
-      <StageSpine
-        stages={stagesQuery.data?.stages ?? []}
-        loading={stagesQuery.isLoading}
-        selected={selectedStage}
-        onSelect={(stage) => setSelectedStage(stage.id)}
-      />
+      {projectsVisible && (
+        <>
+          <Sidebar
+            sessions={sessions}
+            projects={projects}
+            activeId={sessionId}
+            kbStats={kbStats}
+            env={env}
+            loading={sessionsQuery.isLoading}
+            onSelect={switchTo}
+            onCreated={handleCreated}
+            onDeleted={handleDeleted}
+            onArchived={handleDeleted}
+            onChanged={refreshNavigation}
+            style={{ width: paneWidths.projects }}
+          />
+          <Splitter
+            ariaLabel="调整项目栏宽度"
+            onResize={(delta) => resizePane('projects', delta)}
+            className="hidden min-[1360px]:block"
+          />
+        </>
+      )}
+      {spineVisible && (
+        <>
+          <StageSpine
+            stages={stagesQuery.data?.stages ?? []}
+            loading={stagesQuery.isLoading}
+            selected={selectedStage}
+            onSelect={(stage) => setSelectedStage(stage.id)}
+            style={{ width: paneWidths.spine }}
+          />
+          <Splitter
+            ariaLabel="调整阶段脊柱宽度"
+            onResize={(delta) => resizePane('spine', delta)}
+            className="hidden md:block"
+          />
+        </>
+      )}
       <main
         id="pane-stream"
         tabIndex={-1}
@@ -636,6 +685,7 @@ export function ChatPage() {
           if (!match) return
           event.preventDefault()
           selectEvidence(Number(match[1]), match[2])
+          setInspectorVisible(true)
           setInspectorOpen(true)
         }}
       >
@@ -666,7 +716,10 @@ export function ChatPage() {
             {evidenceEntries.length > 0 && (
               <button
                 type="button"
-                onClick={() => setInspectorOpen(true)}
+                onClick={() => {
+                  setInspectorVisible(true)
+                  setInspectorOpen(true)
+                }}
                 className="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground xl:hidden"
               >
                 证据 {evidenceEntries.length}
@@ -786,16 +839,26 @@ export function ChatPage() {
           </div>
         </div>
       </main>
-      <EvidenceInspector
-        entries={evidenceEntries}
-        sources={evidenceSources}
-        selected={evidenceSelection}
-        onSelect={(selection) => selectEvidence(selection.messageId, selection.evidenceId)}
-        pinned={evidencePinned}
-        onTogglePin={() => setEvidencePinned((value) => !value)}
-        open={inspectorOpen}
-        onClose={() => setInspectorOpen(false)}
-      />
+      {inspectorVisible && evidenceEntries.length > 0 && (
+        <>
+          <Splitter
+            ariaLabel="调整证据检查器宽度"
+            onResize={(delta) => resizePane('inspector', -delta)}
+            className="hidden xl:block"
+          />
+          <EvidenceInspector
+            entries={evidenceEntries}
+            sources={evidenceSources}
+            selected={evidenceSelection}
+            onSelect={(selection) => selectEvidence(selection.messageId, selection.evidenceId)}
+            pinned={evidencePinned}
+            onTogglePin={() => setEvidencePinned((value) => !value)}
+            open={inspectorOpen}
+            onClose={() => setInspectorOpen(false)}
+            style={{ width: paneWidths.inspector }}
+          />
+        </>
+      )}
       </div>
       <StatusBar
         items={[
