@@ -13,10 +13,196 @@ use serde_json::json;
 use sidecar::{
     find_python, free_port, new_token, python_candidates, LaunchSpec, SidecarManager, SidecarStatus,
 };
-use tauri::menu::MenuBuilder;
+use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 const PORTABLE_MARKER: &str = "portable.flag";
+
+/// 一条菜单项定义；`forward` 为 true 的动作点击后 emit 给前端，由命令注册表执行。
+struct MenuItemDef {
+    id: &'static str,
+    label: &'static str,
+    accelerator: Option<&'static str>,
+    forward: bool,
+}
+
+/// 子菜单内的一项：普通项、分隔线或系统预定义的编辑动作组。
+enum MenuEntry {
+    Item(MenuItemDef),
+    Separator,
+    Edit,
+}
+
+struct MenuGroupDef {
+    label: &'static str,
+    entries: &'static [MenuEntry],
+}
+
+/// 五组原生菜单的唯一来源；改动作只改这张表。
+const MENU_GROUPS: &[MenuGroupDef] = &[
+    MenuGroupDef {
+        label: "文件",
+        entries: &[
+            MenuEntry::Item(MenuItemDef { id: "app.new-session", label: "新建会话", accelerator: Some("CmdOrCtrl+N"), forward: true }),
+            MenuEntry::Item(MenuItemDef { id: "app.new-project", label: "新建项目", accelerator: Some("CmdOrCtrl+Shift+N"), forward: true }),
+            MenuEntry::Item(MenuItemDef { id: "app.import", label: "导入数据…", accelerator: Some("CmdOrCtrl+O"), forward: true }),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuItemDef { id: "file.open-data-dir", label: "打开数据目录", accelerator: None, forward: false }),
+            MenuEntry::Item(MenuItemDef { id: "file.open-logs", label: "查看日志", accelerator: None, forward: false }),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuItemDef { id: "app.settings", label: "设置…", accelerator: Some("CmdOrCtrl+Comma"), forward: true }),
+        ],
+    },
+    MenuGroupDef { label: "编辑", entries: &[MenuEntry::Edit] },
+    MenuGroupDef {
+        label: "视图",
+        entries: &[
+            MenuEntry::Item(MenuItemDef { id: "view.toggle-projects", label: "显示项目栏", accelerator: Some("CmdOrCtrl+Alt+1"), forward: true }),
+            MenuEntry::Item(MenuItemDef { id: "view.toggle-spine", label: "显示阶段脊柱", accelerator: Some("CmdOrCtrl+Alt+2"), forward: true }),
+            MenuEntry::Item(MenuItemDef { id: "view.toggle-inspector", label: "显示证据检查器", accelerator: Some("CmdOrCtrl+Alt+3"), forward: true }),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuItemDef { id: "view.toggle-theme", label: "切换主题", accelerator: Some("CmdOrCtrl+Shift+L"), forward: true }),
+        ],
+    },
+    MenuGroupDef {
+        label: "窗口",
+        entries: &[
+            MenuEntry::Item(MenuItemDef { id: "window.minimize", label: "最小化", accelerator: None, forward: false }),
+            MenuEntry::Item(MenuItemDef { id: "window.toggle-maximize", label: "最大化 / 还原", accelerator: None, forward: false }),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuItemDef { id: "window.close", label: "关闭窗口", accelerator: None, forward: false }),
+        ],
+    },
+    MenuGroupDef {
+        label: "帮助",
+        entries: &[
+            MenuEntry::Item(MenuItemDef { id: "help.check-updates", label: "检查更新", accelerator: None, forward: false }),
+            MenuEntry::Item(MenuItemDef { id: "help.about", label: "关于 CellSpatio", accelerator: None, forward: false }),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuItemDef { id: "app.quit", label: "退出", accelerator: Some("CmdOrCtrl+Q"), forward: false }),
+        ],
+    },
+];
+
+fn iter_menu_items() -> impl Iterator<Item = &'static MenuItemDef> {
+    MENU_GROUPS
+        .iter()
+        .flat_map(|group| group.entries.iter())
+        .filter_map(|entry| match entry {
+            MenuEntry::Item(item) => Some(item),
+            _ => None,
+        })
+}
+
+/// 所有菜单动作 id（含 Rust 原生动作），用于唯一性与完整性测试。
+fn all_menu_item_ids() -> Vec<&'static str> {
+    iter_menu_items().map(|item| item.id).collect()
+}
+
+/// 会转发给前端的动作 id；前端按同名字符串映射到命令。
+fn forwarded_menu_action_ids() -> Vec<&'static str> {
+    iter_menu_items()
+        .filter(|item| item.forward)
+        .map(|item| item.id)
+        .collect()
+}
+
+fn is_forwarded_menu_action(id: &str) -> bool {
+    forwarded_menu_action_ids().iter().any(|action| *action == id)
+}
+
+/// 按 MENU_GROUPS 构建菜单：文件/编辑/视图/窗口/帮助。
+fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let mut menu = MenuBuilder::new(app);
+    for group in MENU_GROUPS {
+        let mut submenu = SubmenuBuilder::new(app, group.label);
+        for entry in group.entries {
+            submenu = match entry {
+                MenuEntry::Separator => submenu.separator(),
+                MenuEntry::Edit => submenu
+                    .separator()
+                    .undo()
+                    .redo()
+                    .separator()
+                    .cut()
+                    .copy()
+                    .paste()
+                    .select_all(),
+                MenuEntry::Item(item) => {
+                    let mut builder = MenuItemBuilder::with_id(item.id, item.label);
+                    if let Some(accelerator) = item.accelerator {
+                        builder = builder.accelerator(accelerator);
+                    }
+                    let menu_item = builder.build(app)?;
+                    submenu.item(&menu_item)
+                }
+            };
+        }
+        let built = submenu.build()?;
+        menu = menu.item(&built);
+    }
+    menu.build()
+}
+
+fn handle_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
+    let id = event.id().0.as_str();
+    if is_forwarded_menu_action(id) {
+        let _ = app.emit("cellspatio://menu", id.to_string());
+        return;
+    }
+    use tauri_plugin_dialog::DialogExt;
+    let state = app.state::<DesktopState>();
+    match id {
+        "file.open-data-dir" => {
+            let _ = open_directory(&state.manager.data_dir());
+        }
+        "file.open-logs" => {
+            let _ = open_directory(&state.manager.log_dir());
+        }
+        "window.minimize" => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.minimize();
+            }
+        }
+        "window.toggle-maximize" => {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.is_maximized().unwrap_or(false) {
+                    let _ = window.unmaximize();
+                } else {
+                    let _ = window.maximize();
+                }
+            }
+        }
+        "window.close" | "app.quit" => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.close();
+            }
+        }
+        "help.check-updates" => {
+            let _ = app
+                .dialog()
+                .message("当前版本未配置更新通道，请从发布页获取新版本。")
+                .title("检查更新")
+                .blocking_show();
+        }
+        "help.about" => {
+            let snapshot = runtime_snapshot(state.manager.spec());
+            let text = format!(
+                "CellSpatio {}\nPython: {}\nRscript: {}\nSeurat: {}\n更新通道: 未配置",
+                env!("CARGO_PKG_VERSION"),
+                snapshot["python"]["version"].as_str().unwrap_or("unknown"),
+                snapshot["r"]["path"].as_str().unwrap_or("missing"),
+                snapshot["r"]["seurat"].as_str().unwrap_or("missing"),
+            );
+            let _ = app
+                .dialog()
+                .message(text)
+                .title("关于 CellSpatio")
+                .blocking_show();
+        }
+        _ => {}
+    }
+}
 
 pub struct DesktopState {
     manager: Arc<SidecarManager>,
@@ -463,55 +649,9 @@ pub fn run() {
             app.manage(DesktopState {
                 manager: manager.clone(),
             });
-            let menu = MenuBuilder::new(app)
-                .text("open_data", "打开数据目录")
-                .text("open_logs", "查看日志")
-                .text("check_updates", "检查更新")
-                .text("about", "About")
-                .text("quit", "退出")
-                .build()?;
+            let menu = build_app_menu(app.handle())?;
             app.set_menu(menu)?;
-            app.on_menu_event(|app, event| {
-                use tauri_plugin_dialog::DialogExt;
-
-                let state = app.state::<DesktopState>();
-                match event.id().0.as_str() {
-                    "open_data" => {
-                        let _ = open_directory(&state.manager.data_dir());
-                    }
-                    "open_logs" => {
-                        let _ = open_directory(&state.manager.log_dir());
-                    }
-                    "check_updates" => {
-                        let _ = app
-                            .dialog()
-                            .message("当前版本未配置更新通道，请从发布页获取新版本。")
-                            .title("检查更新")
-                            .blocking_show();
-                    }
-                    "about" => {
-                        let snapshot = runtime_snapshot(state.manager.spec());
-                        let text = format!(
-                            "CellSpatio {}\nPython: {}\nRscript: {}\nSeurat: {}\n更新通道: 未配置",
-                            env!("CARGO_PKG_VERSION"),
-                            snapshot["python"]["version"].as_str().unwrap_or("unknown"),
-                            snapshot["r"]["path"].as_str().unwrap_or("missing"),
-                            snapshot["r"]["seurat"].as_str().unwrap_or("missing"),
-                        );
-                        let _ = app
-                            .dialog()
-                            .message(text)
-                            .title("About CellSpatio")
-                            .blocking_show();
-                    }
-                    "quit" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.close();
-                        }
-                    }
-                    _ => {}
-                }
-            });
+            app.on_menu_event(handle_menu_event);
             let webview_data = manager.data_dir().join("webview");
             fs::create_dir_all(&webview_data).map_err(std::io::Error::other)?;
             let mut window_builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -792,5 +932,64 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
             thread::sleep(Duration::from_millis(20));
         }
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn menu_action_ids_are_unique() {
+        let ids = all_menu_item_ids();
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(ids.len(), unique.len(), "菜单动作 id 必须唯一");
+    }
+
+    #[test]
+    fn menu_has_five_groups() {
+        let labels: Vec<&str> = MENU_GROUPS.iter().map(|group| group.label).collect();
+        assert_eq!(labels, vec!["文件", "编辑", "视图", "窗口", "帮助"]);
+    }
+
+    #[test]
+    fn forwarded_ids_match_expected_set() {
+        assert_eq!(
+            forwarded_menu_action_ids(),
+            vec![
+                "app.new-session",
+                "app.new-project",
+                "app.import",
+                "app.settings",
+                "view.toggle-projects",
+                "view.toggle-spine",
+                "view.toggle-inspector",
+                "view.toggle-theme",
+            ]
+        );
+    }
+
+    #[test]
+    fn native_actions_are_not_forwarded() {
+        for id in [
+            "file.open-data-dir",
+            "file.open-logs",
+            "window.minimize",
+            "window.toggle-maximize",
+            "window.close",
+            "help.check-updates",
+            "help.about",
+            "app.quit",
+        ] {
+            assert!(!is_forwarded_menu_action(id), "{id} 应由 Rust 原生处理");
+        }
+    }
+
+    #[test]
+    fn accelerators_do_not_conflict() {
+        let mut accelerators: Vec<&str> = iter_menu_items()
+            .filter_map(|item| item.accelerator)
+            .collect();
+        let total = accelerators.len();
+        accelerators.sort_unstable();
+        accelerators.dedup();
+        assert_eq!(total, accelerators.len(), "accelerator 不能重复");
     }
 }

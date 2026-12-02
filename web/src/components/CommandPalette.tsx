@@ -2,13 +2,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, FolderPlus, Plus, Search } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { createProject, createSession, listProjects, listSessions } from '@/lib/api'
+import { listProjects, listSessions } from '@/lib/api'
+import { APP_COMMANDS, runCommandId } from '@/lib/commands'
 import { navigate } from '@/lib/navigation'
 import { cn } from '@/lib/utils'
 
 interface Command {
   id: string
-  group: '前往' | '设置' | '新建' | '会话' | '项目'
+  group: string
   label: string
   hint?: string
   run: () => void | Promise<void>
@@ -74,34 +75,22 @@ export function CommandPalette() {
       { id: 'go-workspace', group: '前往', label: '工作台', run: go('/workspace') },
       { id: 'go-knowledge', group: '前往', label: '本地知识库', run: go('/knowledge') },
       { id: 'go-home', group: '前往', label: '主页', run: go('/') },
-      { id: 'go-settings', group: '设置', label: '设置', run: go('/settings') },
-      {
-        id: 'new-session',
-        group: '新建',
-        label: '新建会话',
-        run: async () => {
-          const { session } = await createSession()
-          window.dispatchEvent(new Event('cellspatio:refresh-navigation'))
-          if (window.location.pathname === '/workspace') openSession(session.id)
-          else {
-            setOpen(false)
-            navigate('/workspace', `session=${encodeURIComponent(session.id)}`)
-          }
-        },
-      },
-      {
-        id: 'new-project',
-        group: '新建',
-        label: '新建项目',
-        run: async () => {
-          const { project } = await createProject(null)
-          window.dispatchEvent(new Event('cellspatio:refresh-navigation'))
-          openProject(project.id)
-        },
-      },
+      { id: 'go-settings', group: '前往', label: '设置', run: go('/settings') },
     ]
+    // 动作类命令统一来自注册表，避免与原生菜单/快捷键各写一份。
+    const registry: Command[] = APP_COMMANDS.map((command) => ({
+      id: command.id,
+      group: command.group,
+      label: command.label,
+      hint: command.shortcut,
+      run: () => {
+        setOpen(false)
+        return runCommandId(command.id)
+      },
+    }))
     return [
       ...base,
+      ...registry,
       ...sessions.map<Command>((session) => ({
         id: `session-${session.id}`,
         group: '会话',
@@ -193,12 +182,19 @@ export function CommandPalette() {
                     index === active ? 'bg-accent text-accent-foreground' : 'text-foreground',
                   )}
                 >
-                  {command.group === '新建' ? (
-                    command.id === 'new-project' ? <FolderPlus className="size-3.5" /> : <Plus className="size-3.5" />
+                  {command.id === 'app.new-project' ? (
+                    <FolderPlus className="size-3.5" />
+                  ) : command.id === 'app.new-session' ? (
+                    <Plus className="size-3.5" />
                   ) : (
                     <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   )}
                   <span className="truncate">{command.label}</span>
+                  {command.hint && (
+                    <kbd className="ml-auto shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {command.hint}
+                    </kbd>
+                  )}
                 </button>
               </div>
             )

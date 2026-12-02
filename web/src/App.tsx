@@ -6,6 +6,7 @@ import { pickResumeSession, readLastSession } from './lib/resume'
 import { reportError } from './lib/errorLog'
 import { ChatPage } from './pages/ChatPage'
 import { CommandPalette } from './components/CommandPalette'
+import { GlobalCommands } from './components/GlobalCommands'
 import { DesktopStartup } from './pages/DesktopStartup'
 import { HomePage } from './pages/HomePage'
 import { KnowledgePage } from './pages/KnowledgePage'
@@ -107,6 +108,7 @@ export default function App() {
     <div key={route} className="motion-page">
       {page}
       <CommandPalette />
+      <GlobalCommands />
     </div>
   )
 }

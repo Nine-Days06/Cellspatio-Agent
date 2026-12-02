@@ -39,6 +39,13 @@ export function ThemeToggle() {
     }
   }
 
+  useEffect(() => {
+    const onToggle = () => toggleTheme()
+    window.addEventListener('cellspatio:toggle-theme', onToggle)
+    return () => window.removeEventListener('cellspatio:toggle-theme', onToggle)
+    // 主题状态变化后重新绑定，确保命令触发时读取到的 dark 是最新值。
+  }, [dark])
+
   return (
     <Button variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label={label} title={label} onClick={toggleTheme}>
       <span key={dark ? 'dark' : 'light'} className="motion-icon inline-flex" aria-hidden="true">
