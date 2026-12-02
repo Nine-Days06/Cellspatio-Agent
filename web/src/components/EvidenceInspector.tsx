@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { X } from 'lucide-react'
+import { ContextMenu, type ContextMenuItem } from '@/components/ContextMenu'
 import type { ChatKnowledgeEvidence, ChatKnowledgeSource } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -74,6 +75,9 @@ export function EvidenceInspector({
   style?: CSSProperties
 }) {
   const panelRef = useRef<HTMLElement>(null)
+  const [contextMenu, setContextMenu] = useState<
+    { x: number; y: number; entry: InspectorEvidence; url?: string } | null
+  >(null)
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
@@ -99,6 +103,33 @@ export function EvidenceInspector({
 
   if (entries.length === 0) return null
   const groups = groupEvidence(entries, sources)
+
+  async function copyCitation(entry: InspectorEvidence, title?: string): Promise<void> {
+    const text = `[${entry.evidence_id}] ${title ?? entry.title ?? ''}`.trim()
+    try {
+      await navigator.clipboard?.writeText(text)
+    } catch {
+      // 剪贴板不可用时保持菜单可用。
+    }
+  }
+
+  const contextMenuItems: ContextMenuItem[] = contextMenu
+    ? [
+        {
+          id: 'copy-citation',
+          label: '复制引用',
+          onSelect: () => void copyCitation(contextMenu.entry, contextMenu.entry.title),
+        },
+        {
+          id: 'open-source',
+          label: '打开来源',
+          disabled: !contextMenu.url,
+          onSelect: () => {
+            if (contextMenu.url) window.open(contextMenu.url, '_blank', 'noopener')
+          },
+        },
+      ]
+    : []
 
   return (
     <>
@@ -191,6 +222,15 @@ export function EvidenceInspector({
                       <button
                         type="button"
                         id={`inspector-${entry.messageId}-${entry.evidence_id}`}
+                        onContextMenu={(event) => {
+                          event.preventDefault()
+                          setContextMenu({
+                            x: event.clientX,
+                            y: event.clientY,
+                            entry,
+                            url: group.url,
+                          })
+                        }}
                         onClick={() =>
                           onSelect({
                             messageId: entry.messageId,
@@ -226,6 +266,14 @@ export function EvidenceInspector({
           ))}
         </div>
       </aside>
+      <ContextMenu
+        open={contextMenu !== null}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        ariaLabel="证据菜单"
+        items={contextMenuItems}
+        onClose={() => setContextMenu(null)}
+      />
     </>
   )
 }

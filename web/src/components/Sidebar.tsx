@@ -26,6 +26,8 @@ import type { EnvStatus, KbStats, Project, SessionSummary, UsageSummary } from '
 import { groupSessions } from '@/lib/sessionGroups'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ContextMenu, type ContextMenuItem } from '@/components/ContextMenu'
+import { InlineRename } from '@/components/InlineRename'
 import { cn } from '@/lib/utils'
 import { MOTION_MS, prefersReducedMotion } from '@/lib/motion'
 import {
@@ -97,6 +99,7 @@ export function Sidebar({
   const [mobileOpen, setMobileOpen] = useState(false)
   const [mobileClosing, setMobileClosing] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<SessionSummary | null>(null)
+  const [pendingProjectDelete, setPendingProjectDelete] = useState<Project | null>(null)
   const [pendingSession, setPendingSession] = useState<SessionSummary | null>(null)
   const [pendingProject, setPendingProject] = useState<Project | null>(null)
   const [pendingRename, setPendingRename] = useState<SessionSummary | null>(null)
@@ -117,6 +120,11 @@ export function Sidebar({
   const [usage, setUsage] = useState<UsageSummary | null>(null)
   const [usageLoading, setUsageLoading] = useState(false)
   const [usageError, setUsageError] = useState<string | null>(null)
+  const [contextMenu, setContextMenu] = useState<
+    { x: number; y: number; session?: SessionSummary; project?: Project } | null
+  >(null)
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null)
   const usageRequest = useRef(0)
   const mobileCloseTimer = useRef<number | null>(null)
 
@@ -394,31 +402,99 @@ export function Sidebar({
     }
   }
 
+  /** 行内重命名：失败向上抛，由 InlineRename 回滚并提示。 */
+  async function submitSessionRename(session: SessionSummary, title: string) {
+    await updateSession(session.id, { title })
+    setEditingSessionId(null)
+    onChanged?.()
+  }
+
+  async function submitProjectRename(project: Project, label: string) {
+    await updateProject(project.id, { label })
+    setEditingProjectId(null)
+    onChanged?.()
+  }
+
+  async function togglePinnedFor(session: SessionSummary) {
+    setActionError(null)
+    try {
+      await updateSession(session.id, { pinned: !session.pinned })
+      onChanged?.()
+    } catch (err) {
+      setActionError(errorMessage(err, '更新置顶失败'))
+    }
+  }
+
+  async function archiveSessionFor(session: SessionSummary) {
+    setActionError(null)
+    try {
+      await updateSession(session.id, { archived: true })
+      onChanged?.()
+      onArchived?.(session.id)
+    } catch (err) {
+      setActionError(errorMessage(err, '归档会话失败'))
+    }
+  }
+
+  async function archiveProjectFor(project: Project) {
+    setActionError(null)
+    try {
+      await updateProject(project.id, { archived: true })
+      onChanged?.()
+    } catch (err) {
+      setActionError(errorMessage(err, '归档项目失败'))
+    }
+  }
+
+  // F2 / 命令面板的“重命名”作用于当前激活会话。
+  useEffect(() => {
+    const onRename = () => {
+      if (activeId) setEditingSessionId(activeId)
+    }
+    window.addEventListener('cellspatio:rename-active', onRename)
+    return () => window.removeEventListener('cellspatio:rename-active', onRename)
+  }, [activeId])
+
   function renderSession(session: SessionSummary) {
     return (
       <li key={session.id} className="group flex items-center gap-1">
-        <button
-          type="button"
-          aria-current={session.id === activeId ? 'true' : 'false'}
-          title={session.title}
-          onClick={() => {
-            onSelect(session.id)
-            closeMobile()
-          }}
-          className={`min-h-11 min-w-0 flex-1 rounded-[4px] px-2 py-1.5 text-left text-[12px] md:min-h-0 ${
-            session.id === activeId
-              ? 'session-selected bg-accent text-accent-foreground'
-              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-          }`}
-        >
-          <span className="flex items-center gap-1 truncate font-medium">
-            {session.pinned && <Pin className="mr-1 inline size-3" aria-hidden="true" />}
-            {session.title}
-          </span>
-          <span className="mt-0.5 block text-[10px] text-muted-foreground">
-            {session.message_count} 条记录
-          </span>
-        </button>
+        {editingSessionId === session.id ? (
+          <InlineRename
+            value={session.title}
+            ariaLabel={`重命名会话 ${session.title}`}
+            onSubmit={(title) => submitSessionRename(session, title)}
+            onCancel={() => setEditingSessionId(null)}
+            className="flex-1"
+          />
+        ) : (
+          <button
+            type="button"
+            aria-current={session.id === activeId ? 'true' : 'false'}
+            title={session.title}
+            onClick={() => {
+              onSelect(session.id)
+              closeMobile()
+            }}
+            onDoubleClick={() => setEditingSessionId(session.id)}
+            onContextMenu={(event) => {
+              event.preventDefault()
+              setContextMenu({ x: event.clientX, y: event.clientY, session })
+            }}
+            className={`min-h-11 min-w-0 flex-1 rounded-[4px] px-2 py-1.5 text-left text-[12px] md:min-h-0 ${
+              session.id === activeId
+                ? 'session-selected bg-accent text-accent-foreground'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            <span className="flex items-center gap-1 truncate font-medium">
+              {session.pinned && <Pin className="mr-1 inline size-3" aria-hidden="true" />}
+              {session.title}
+            </span>
+            <span className="mt-0.5 block text-[10px] text-muted-foreground">
+              {session.message_count} 条记录
+            </span>
+          </button>
+        )}
         <button
           type="button"
           aria-label={`更多 ${session.title}`}
@@ -443,6 +519,73 @@ export function Sidebar({
   }
 
   const searchMode = Boolean(query)
+
+  const sessionMenuItems: ContextMenuItem[] = contextMenu?.session
+    ? [
+        {
+          id: 'rename',
+          label: '重命名',
+          icon: <Pencil className="size-3.5" aria-hidden="true" />,
+          onSelect: () => setEditingSessionId(contextMenu.session!.id),
+        },
+        {
+          id: 'pin',
+          label: contextMenu.session.pinned ? '取消置顶' : '置顶',
+          icon: contextMenu.session.pinned ? (
+            <PinOff className="size-3.5" aria-hidden="true" />
+          ) : (
+            <Pin className="size-3.5" aria-hidden="true" />
+          ),
+          onSelect: () => void togglePinnedFor(contextMenu.session!),
+        },
+        {
+          id: 'archive',
+          label: '归档',
+          icon: <Archive className="size-3.5" aria-hidden="true" />,
+          onSelect: () => void archiveSessionFor(contextMenu.session!),
+        },
+        {
+          id: 'delete',
+          label: '删除',
+          danger: true,
+          icon: <Trash2 className="size-3.5" aria-hidden="true" />,
+          onSelect: () => {
+            setDeleteError(null)
+            setPendingDelete(contextMenu.session!)
+          },
+        },
+      ]
+    : []
+
+  const projectMenuItems: ContextMenuItem[] = contextMenu?.project
+    ? [
+        {
+          id: 'rename',
+          label: '重命名',
+          icon: <Pencil className="size-3.5" aria-hidden="true" />,
+          onSelect: () => setEditingProjectId(contextMenu.project!.id),
+        },
+        {
+          id: 'new-session',
+          label: '新建会话',
+          icon: <Plus className="size-3.5" aria-hidden="true" />,
+          onSelect: () => void handleCreate(contextMenu.project!.id),
+        },
+        {
+          id: 'archive',
+          label: '归档',
+          icon: <Archive className="size-3.5" aria-hidden="true" />,
+          onSelect: () => void archiveProjectFor(contextMenu.project!),
+        },
+        {
+          id: 'delete',
+          label: '删除',
+          danger: true,
+          icon: <Trash2 className="size-3.5" aria-hidden="true" />,
+          onSelect: () => setPendingProjectDelete(contextMenu.project!),
+        },
+      ]
+    : []
 
   const navigation = (
     <>
@@ -526,25 +669,42 @@ export function Sidebar({
             const collapsed = collapsedProjects.has(project.id)
             return (
               <section key={project.id} aria-label={`项目 ${project.label}`} className="mb-2">
-                <div className="group flex items-center gap-1">
-                  <button
-                    type="button"
-                    aria-expanded={!collapsed}
-                    onClick={() => toggleProject(project.id)}
-                    className="flex min-h-7 min-w-0 flex-1 items-center gap-1 rounded-[4px] px-2 text-left text-[12px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                  >
-                    <ChevronDown
-                      className={cn(
-                        'size-4 shrink-0 transition-transform duration-[var(--motion-fast)] ease-[var(--motion-ease)]',
-                        collapsed && '-rotate-90',
-                      )}
-                      aria-hidden="true"
+                <div
+                  className="group flex items-center gap-1"
+                  onContextMenu={(event) => {
+                    event.preventDefault()
+                    setContextMenu({ x: event.clientX, y: event.clientY, project })
+                  }}
+                >
+                  {editingProjectId === project.id ? (
+                    <InlineRename
+                      value={project.label}
+                      ariaLabel={`重命名项目 ${project.label}`}
+                      onSubmit={(label) => submitProjectRename(project, label)}
+                      onCancel={() => setEditingProjectId(null)}
+                      className="flex-1"
                     />
-                    <span className="truncate">{project.label}</span>
-                    <span className="ml-auto text-[10px] text-muted-foreground">
-                      {project.session_count}
-                    </span>
-                  </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-expanded={!collapsed}
+                      onClick={() => toggleProject(project.id)}
+                      onDoubleClick={() => setEditingProjectId(project.id)}
+                      className="flex min-h-7 min-w-0 flex-1 items-center gap-1 rounded-[4px] px-2 text-left text-[12px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <ChevronDown
+                        className={cn(
+                          'size-4 shrink-0 transition-transform duration-[var(--motion-fast)] ease-[var(--motion-ease)]',
+                          collapsed && '-rotate-90',
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{project.label}</span>
+                      <span className="ml-auto text-[10px] text-muted-foreground">
+                        {project.session_count}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label={`在 ${project.label} 新建会话`}
@@ -703,6 +863,36 @@ export function Sidebar({
         <DialogFooter>
           <DialogClose>取消</DialogClose>
           <Button variant="destructive" onClick={handleConfirmDelete}>
+            确认删除
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+
+  const projectDeleteDialog = (
+    <Dialog
+      open={pendingProjectDelete !== null}
+      onOpenChange={(open) => {
+        if (!open) setPendingProjectDelete(null)
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>确认删除项目</DialogTitle>
+          <DialogDescription>
+            将归档项目「{pendingProjectDelete?.label}」，其会话入口会从列表移除。
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose>取消</DialogClose>
+          <Button
+            variant="destructive"
+            onClick={() => {
+              if (pendingProjectDelete) void archiveProjectFor(pendingProjectDelete)
+              setPendingProjectDelete(null)
+            }}
+          >
             确认删除
           </Button>
         </DialogFooter>
@@ -889,6 +1079,15 @@ export function Sidebar({
   return (
     <>
       {renameDialog}
+      {projectDeleteDialog}
+      <ContextMenu
+        open={contextMenu !== null}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        ariaLabel={contextMenu?.session ? '会话菜单' : '项目菜单'}
+        items={contextMenu?.session ? sessionMenuItems : projectMenuItems}
+        onClose={() => setContextMenu(null)}
+      />
       <aside
         id="pane-projects"
         tabIndex={-1}

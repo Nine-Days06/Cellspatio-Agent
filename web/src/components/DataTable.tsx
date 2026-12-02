@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUp, ChevronsUpDown, Copy } from 'lucide-react'
+import { ContextMenu, type ContextMenuItem } from '@/components/ContextMenu'
 import { cn } from '@/lib/utils'
 
 export interface DataTableProps<T> {
@@ -54,6 +55,9 @@ export function DataTable<T>({
   const [sorting, setSorting] = useState<SortingState>([])
   const [globalFilter, setGlobalFilter] = useState('')
   const [selected, setSelected] = useState<{ rowId: string; columnId: string } | null>(null)
+  const [contextMenu, setContextMenu] = useState<
+    { x: number; y: number; row: Row<T>; columnId?: string } | null
+  >(null)
 
   const table = useReactTable({
     data: rows,
@@ -97,6 +101,36 @@ export function DataTable<T>({
     virtualizer.scrollToIndex(next, { align: 'auto' })
   }
 
+  function rowText(row: Row<T>): string {
+    const header = row.getAllCells().map((cell) => cell.column.id).join('\t')
+    const values = row.getAllCells().map((cell) => String(cell.getValue() ?? '')).join('\t')
+    return `${header}\n${values}`
+  }
+
+  const contextMenuItems: ContextMenuItem[] = contextMenu
+    ? [
+        {
+          id: 'copy-cell',
+          label: '复制单元格',
+          disabled: !contextMenu.columnId,
+          onSelect: () => {
+            if (contextMenu.columnId) void copyText(cellText(contextMenu.row, contextMenu.columnId))
+          },
+        },
+        {
+          id: 'copy-row',
+          label: '复制行',
+          onSelect: () => void copyText(rowText(contextMenu.row)),
+        },
+        {
+          id: 'open-row',
+          label: '打开详情',
+          disabled: !onOpenRow,
+          onSelect: () => onOpenRow?.(contextMenu.row.original),
+        },
+      ]
+    : []
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -121,15 +155,7 @@ export function DataTable<T>({
           disabled={!selectedRow}
           onClick={() => {
             if (!selectedRow) return
-            const header = selectedRow
-              .getAllCells()
-              .map((cell) => cell.column.id)
-              .join('\t')
-            const values = selectedRow
-              .getAllCells()
-              .map((cell) => String(cell.getValue() ?? ''))
-              .join('\t')
-            void copyText(`${header}\n${values}`)
+            void copyText(rowText(selectedRow))
           }}
           className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
         >
@@ -235,6 +261,13 @@ export function DataTable<T>({
                     if (columnId) setSelected({ rowId: row.id, columnId })
                   }}
                   onDoubleClick={() => onOpenRow?.(row.original)}
+                  onContextMenu={(event) => {
+                    event.preventDefault()
+                    const cell = (event.target as HTMLElement).closest('td')
+                    const columnId = cell?.getAttribute('data-column-id') ?? firstColumnId
+                    setSelected({ rowId: row.id, columnId: columnId ?? '' })
+                    setContextMenu({ x: event.clientX, y: event.clientY, row, columnId: columnId ?? undefined })
+                  }}
                   className={cn(
                     'absolute left-0 flex w-full border-b border-border/60',
                     active ? 'bg-muted' : 'hover:bg-muted/50',
@@ -265,6 +298,14 @@ export function DataTable<T>({
           </tbody>
         </table>
       </div>
+      <ContextMenu
+        open={contextMenu !== null}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        ariaLabel="表格行菜单"
+        items={contextMenuItems}
+        onClose={() => setContextMenu(null)}
+      />
     </div>
   )
 }
