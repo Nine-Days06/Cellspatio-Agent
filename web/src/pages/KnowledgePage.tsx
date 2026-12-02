@@ -21,6 +21,8 @@ import {
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
+import { useFileDrop } from '@/lib/useFileDrop'
+import { DropOverlay } from '@/components/DropOverlay'
 import type {
   KnowledgeDocument,
   KnowledgeLibraryView,
@@ -69,7 +71,7 @@ export function KnowledgePage() {
     }
   }
 
-  async function importFiles(files: FileList | null) {
+  async function importFiles(files: FileList | File[] | null) {
     if (!files?.length) return
     setBusy(true)
     setError('')
@@ -123,8 +125,52 @@ export function KnowledgePage() {
     }
   }
 
+  const fileDrop = useFileDrop({
+    accept: (file) => /\.(md|markdown|txt|csv|pdf|docx)$/i.test(file.name),
+    onFiles: (files) => importFiles(files),
+    rejectMessage: (file) => `不支持的文件类型：${file.name}`,
+  })
+
   return (
-    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <div
+      className="relative flex min-h-dvh flex-col bg-background text-foreground"
+      {...fileDrop.handlers}
+    >
+    <header className="flex items-center justify-between border-b border-border px-6 py-3">
+      <span className="text-sm font-semibold">本地知识库</span>
+      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
+        <button
+          type="button"
+          aria-label="导航：工作台"
+          onClick={() => navigate('/workspace')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          工作台
+        </button>
+        <button
+          type="button"
+          aria-label="导航：主页"
+          onClick={() => navigate('/')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          主页
+        </button>
+        <button
+          type="button"
+          aria-label="导航：设置"
+          onClick={() => navigate('/settings')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          设置
+        </button>
+      </nav>
+    </header>
+    <DropOverlay active={fileDrop.dragActive} />
+    {fileDrop.message && (
+      <div role="alert" className="border-b border-[color:var(--review)] bg-card px-6 py-1.5 text-xs">
+        {fileDrop.message}
+      </div>
+    )}
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-6 py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>

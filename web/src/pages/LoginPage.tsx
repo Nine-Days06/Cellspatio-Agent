@@ -29,6 +29,19 @@ export function LoginPage() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <header className="flex items-center justify-between border-b border-border px-6 py-3">
+      <span className="text-sm font-semibold">CellSpatio</span>
+      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
+        <button
+          type="button"
+          aria-label="导航：主页"
+          onClick={() => navigate('/')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          主页
+        </button>
+      </nav>
+    </header>
     <main className="login-page flex flex-1 items-center justify-center px-6 py-12">
       <section className="w-full max-w-sm">
         <button

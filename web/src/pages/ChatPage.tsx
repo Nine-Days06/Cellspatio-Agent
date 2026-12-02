@@ -15,6 +15,7 @@ import { ArrowUp, LogOut, Square } from 'lucide-react'
 import { APP_VERSION, AppRail, AppTitleBar, StatusBar } from '@/components/AppChrome'
 import { StageSpine } from '@/components/StageSpine'
 import { Splitter } from '@/components/Splitter'
+import { DropOverlay } from '@/components/DropOverlay'
 import { ConfirmCard } from '@/components/ConfirmCard'
 import {
   EvidenceInspector,
@@ -51,6 +52,8 @@ import {
 } from '@/lib/queries'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
 import { clampPaneWidth, loadPaneWidths, savePaneWidths, type PaneId } from '@/lib/paneLayout'
+import { useFileDrop } from '@/lib/useFileDrop'
+import { loadSessionPrefs, saveSessionPrefs } from '@/lib/sessionPrefs'
 import {
   collectArchivedProjectIds,
   isActiveSession,
@@ -607,6 +610,43 @@ export function ChatPage() {
   const env = sidebarQuery.data?.env ?? DEFAULT_ENV
   const workspace = sidebarQuery.data?.workspace
   const desktop = isDesktop()
+  const fileDrop = useFileDrop({
+    accept: (file) => /\.(csv|zip)$/i.test(file.name),
+    onFiles: (files) => handleUpload(files[0]),
+    rejectMessage: (file) => `只支持 CSV 或 ZIP 文件：${file.name}`,
+  })
+
+  useEffect(() => {
+    if (!desktop || !sessionId) return
+    const prefs = loadSessionPrefs(sessionId)
+    setSelectedStage(prefs.stageId)
+    setInspectorOpen(prefs.inspectorOpen)
+    setEvidencePinned(prefs.inspectorPinned)
+  }, [desktop, sessionId])
+
+  useEffect(() => {
+    if (!desktop || !sessionId) return
+    saveSessionPrefs(sessionId, {
+      ...loadSessionPrefs(sessionId),
+      stageId: selectedStage,
+      inspectorOpen,
+      inspectorPinned: evidencePinned,
+    })
+  }, [desktop, sessionId, selectedStage, inspectorOpen, evidencePinned])
+
+  useEffect(() => {
+    if (!desktop || !sessionId) return
+    const initial = loadSessionPrefs(sessionId)
+    const node = document.querySelector<HTMLElement>('[data-testid="message-list"]')
+    if (node && initial.scrollTop > 0) node.scrollTop = initial.scrollTop
+    const onScroll = () => {
+      const current = document.querySelector<HTMLElement>('[data-testid="message-list"]')
+      if (current) saveSessionPrefs(sessionId, { ...loadSessionPrefs(sessionId), scrollTop: current.scrollTop })
+    }
+    node?.addEventListener('scroll', onScroll, { passive: true })
+    return () => node?.removeEventListener('scroll', onScroll)
+  }, [desktop, sessionId])
+
   const workspaceExpired =
     !desktop &&
     Boolean(
@@ -622,13 +662,22 @@ export function ChatPage() {
   }
 
   return (
-    <div className="workspace flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+    <div
+      className="workspace relative flex h-dvh flex-col overflow-hidden bg-background text-foreground"
+      {...fileDrop.handlers}
+    >
       <AppTitleBar
         project={currentProject?.label}
         session={currentSession?.title ?? '新会话'}
         state={busy ? '正在执行' : '等待输入'}
         stateTone={busy ? 'warn' : 'idle'}
       />
+      <DropOverlay active={fileDrop.dragActive} />
+      {fileDrop.message && (
+        <div role="alert" className="border-b border-[color:var(--review)] bg-card px-3 py-1.5 text-xs">
+          {fileDrop.message}
+        </div>
+      )}
       {offline && (
         <div role="alert" className="border-b border-[color:var(--review)] bg-card px-3 py-1.5 text-xs">
           网络已断开：本地分析与已有结果仍可用；知识检索不可用。

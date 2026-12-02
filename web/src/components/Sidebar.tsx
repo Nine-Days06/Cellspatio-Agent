@@ -24,6 +24,8 @@ import {
 } from '@/lib/api'
 import type { EnvStatus, KbStats, Project, SessionSummary, UsageSummary } from '@/lib/types'
 import { groupSessions } from '@/lib/sessionGroups'
+import { isDesktop } from '@/lib/host'
+import { loadSessionPrefs, saveSessionPrefs } from '@/lib/sessionPrefs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ContextMenu, type ContextMenuItem } from '@/components/ContextMenu'
@@ -455,6 +457,12 @@ export function Sidebar({
     return () => window.removeEventListener('cellspatio:rename-active', onRename)
   }, [activeId])
 
+  // 桌面端按会话恢复筛选词。
+  useEffect(() => {
+    if (!isDesktop() || !activeId) return
+    setSearch(loadSessionPrefs(activeId).filter)
+  }, [activeId])
+
   function renderSession(session: SessionSummary) {
     return (
       <li key={session.id} className="group flex items-center gap-1">
@@ -630,7 +638,13 @@ export function Sidebar({
             placeholder="搜索会话"
             type="search"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value
+              setSearch(value)
+              if (isDesktop() && activeId) {
+                saveSessionPrefs(activeId, { ...loadSessionPrefs(activeId), filter: value })
+              }
+            }}
             className="h-full min-w-0 w-full bg-transparent text-[12px] outline-none focus-visible:outline-none"
           />
         </label>

@@ -161,4 +161,11 @@ describe('HomePage', () => {
     expect(screen.queryByRole('button', { name: '试用' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /工作区/ })).not.toBeInTheDocument()
   })
+
+  it('每条路由只有一个 banner/nav/contentinfo', () => {
+    render(<HomePage />)
+    expect(screen.getAllByRole('banner')).toHaveLength(1)
+    expect(screen.getAllByRole('navigation')).toHaveLength(1)
+    expect(screen.getAllByRole('contentinfo')).toHaveLength(1)
+  })
 })

@@ -12,15 +12,19 @@ import {
 } from '@/components/ui/dialog'
 import {
   ApiError,
+  createSession,
   fetchLlmSettings,
   fetchWorkspace,
   listProjects,
   listSessions,
   logout,
   startNewWorkspace,
+  uploadInput,
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { isDesktop } from '@/lib/host'
+import { useFileDrop } from '@/lib/useFileDrop'
+import { DropOverlay } from '@/components/DropOverlay'
 import { OnboardingWizard } from '@/components/OnboardingWizard'
 import type { LlmSettingsView, Project, SessionSummary, WorkspaceInfo } from '@/lib/types'
 
@@ -33,6 +37,19 @@ export function HomePage() {
   const [recentProjects, setRecentProjects] = useState<Project[]>([])
   const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([])
   const desktop = isDesktop()
+  const fileDrop = useFileDrop({
+    accept: (file) => /\.(csv|zip)$/i.test(file.name),
+    onFiles: async (files) => {
+      try {
+        const { session } = await createSession(undefined, undefined)
+        await uploadInput(session.id, files[0])
+        navigate('/workspace', `session=${encodeURIComponent(session.id)}`)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '导入失败')
+      }
+    },
+    rejectMessage: (file) => `只支持 CSV 或 ZIP 文件：${file.name}`,
+  })
 
   useEffect(() => {
     void Promise.all([listProjects(true), listSessions(true)])
@@ -121,7 +138,45 @@ export function HomePage() {
   }
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <div
+      className="relative flex min-h-dvh flex-col bg-background text-foreground"
+      {...fileDrop.handlers}
+    >
+    <header className="flex items-center justify-between border-b border-border px-6 py-3">
+      <span className="text-sm font-semibold">CellSpatio</span>
+      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
+        <button
+          type="button"
+          aria-label="导航：工作台"
+          onClick={() => navigate('/workspace')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          工作台
+        </button>
+        <button
+          type="button"
+          aria-label="导航：本地知识库"
+          onClick={() => navigate('/knowledge')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          本地知识库
+        </button>
+        <button
+          type="button"
+          aria-label="导航：设置"
+          onClick={() => navigate('/settings')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          设置
+        </button>
+      </nav>
+    </header>
+    <DropOverlay active={fileDrop.dragActive} />
+    {fileDrop.message && (
+      <div role="alert" className="border-b border-[color:var(--review)] bg-card px-6 py-1.5 text-xs">
+        {fileDrop.message}
+      </div>
+    )}
     <main className="home-page relative flex flex-1 items-start justify-center overflow-hidden px-6 py-14 md:py-20">
       <section className="relative w-full max-w-3xl">
         <p className="text-[11px] text-muted-foreground">CELLSPATIO · 单细胞与空间组学工作台</p>
