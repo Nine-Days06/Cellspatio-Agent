@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Database, FolderOpen, LogIn, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -22,7 +23,7 @@ import {
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { isDesktop } from '@/lib/host'
-import { useProjects, useSessions } from '@/lib/queries'
+import { queryKeys, useProjects, useSessions } from '@/lib/queries'
 import { useRememberScroll } from '@/lib/routeState'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
@@ -36,6 +37,7 @@ export function HomePage() {
   const [llmView, setLlmView] = useState<LlmSettingsView | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const desktop = isDesktop()
+  const queryClient = useQueryClient()
   const projectsQuery = useProjects()
   const sessionsQuery = useSessions()
   const scrollRef = useRememberScroll<HTMLElement>('/')
@@ -53,6 +55,8 @@ export function HomePage() {
       try {
         const { session } = await createSession(undefined, undefined)
         await uploadInput(session.id, files[0])
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sessions() })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.projects() })
         navigate('/workspace', `session=${encodeURIComponent(session.id)}`)
       } catch (err) {
         setError(err instanceof Error ? err.message : '导入失败')
@@ -84,6 +88,8 @@ export function HomePage() {
   async function openNewTrial(persistent: boolean) {
     if (persistent) await logout()
     await startNewWorkspace()
+    void queryClient.invalidateQueries({ queryKey: queryKeys.sessions() })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects() })
     navigate('/workspace')
   }
 
