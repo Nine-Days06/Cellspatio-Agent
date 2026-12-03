@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, Database, FolderOpen, LogIn, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { AppFooter } from '@/components/AppChrome'
+import { AppFooter, WindowControls } from '@/components/AppChrome'
 import {
   Dialog,
   DialogContent,
@@ -142,7 +142,10 @@ export function HomePage() {
       className="relative flex min-h-dvh flex-col bg-background text-foreground"
       {...fileDrop.handlers}
     >
-    <header className="flex items-center justify-between border-b border-border px-6 py-3">
+    <header
+      data-tauri-drag-region="deep"
+      className="flex items-center justify-between border-b border-border px-6 py-3"
+    >
       <span className="text-sm font-semibold">CellSpatio</span>
       <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
         <button
@@ -170,6 +173,7 @@ export function HomePage() {
           设置
         </button>
       </nav>
+      {desktop && <WindowControls />}
     </header>
     <DropOverlay active={fileDrop.dragActive} />
     {fileDrop.message && (

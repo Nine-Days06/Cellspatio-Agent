@@ -88,6 +88,9 @@ export const APP_COMMANDS: AppCommand[] = [
     id: 'app.quit',
     label: '退出',
     group: '文件',
+    shortcut: 'Ctrl+Q',
+    matches: (event) =>
+      primary(event) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'q',
     run: async () => {
       await desktopInvoke('window_close').catch(() => undefined)
     },

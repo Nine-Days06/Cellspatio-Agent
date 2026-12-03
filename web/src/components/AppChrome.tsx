@@ -63,36 +63,41 @@ export function AppTitleBar({
       )}
       <div className="ml-auto flex items-center gap-1">
         <ThemeToggle />
-        {desktop && (
-          <div className="ml-1 flex items-center">
-            <button
-              type="button"
-              aria-label="最小化"
-              onClick={() => void desktopInvoke('window_minimize').catch(() => undefined)}
-              className="grid size-8 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <Minus className="size-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label="最大化"
-              onClick={() => void desktopInvoke('window_toggle_maximize').catch(() => undefined)}
-              className="grid size-8 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <Square className="size-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label="关闭"
-              onClick={() => void desktopInvoke('window_close').catch(() => undefined)}
-              className="grid size-8 place-items-center rounded-sm text-muted-foreground hover:bg-[color:var(--review)] hover:text-white"
-            >
-              <X className="size-4" aria-hidden="true" />
-            </button>
-          </div>
-        )}
+        {desktop && <WindowControls />}
       </div>
     </header>
+  )
+}
+
+/** 无边框窗口的最小化/最大化/关闭按钮；桌面端各页标题栏共用。 */
+export function WindowControls() {
+  return (
+    <div className="ml-1 flex items-center">
+      <button
+        type="button"
+        aria-label="最小化"
+        onClick={() => void desktopInvoke('window_minimize').catch(() => undefined)}
+        className="grid size-8 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+      >
+        <Minus className="size-4" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        aria-label="最大化"
+        onClick={() => void desktopInvoke('window_toggle_maximize').catch(() => undefined)}
+        className="grid size-8 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+      >
+        <Square className="size-3.5" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        aria-label="关闭"
+        onClick={() => void desktopInvoke('window_close').catch(() => undefined)}
+        className="grid size-8 place-items-center rounded-sm text-muted-foreground hover:bg-[color:var(--review)] hover:text-white"
+      >
+        <X className="size-4" aria-hidden="true" />
+      </button>
+    </div>
   )
 }
 

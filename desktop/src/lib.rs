@@ -151,7 +151,6 @@ fn handle_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
         let _ = app.emit("cellspatio://menu", id.to_string());
         return;
     }
-    use tauri_plugin_dialog::DialogExt;
     let state = app.state::<DesktopState>();
     match id {
         "file.open-data-dir" => {
@@ -179,30 +178,39 @@ fn handle_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
                 let _ = window.close();
             }
         }
-        "help.check-updates" => {
-            let _ = app
-                .dialog()
-                .message("当前版本未配置更新通道，请从发布页获取新版本。")
-                .title("检查更新")
-                .blocking_show();
-        }
-        "help.about" => {
-            let snapshot = runtime_snapshot(state.manager.spec());
-            let text = format!(
-                "CellSpatio {}\nPython: {}\nRscript: {}\nSeurat: {}\n更新通道: 未配置",
-                env!("CARGO_PKG_VERSION"),
-                snapshot["python"]["version"].as_str().unwrap_or("unknown"),
-                snapshot["r"]["path"].as_str().unwrap_or("missing"),
-                snapshot["r"]["seurat"].as_str().unwrap_or("missing"),
-            );
-            let _ = app
-                .dialog()
-                .message(text)
-                .title("关于 CellSpatio")
-                .blocking_show();
-        }
+        "help.check-updates" => check_updates(app.clone()),
+        "help.about" => show_about(app.clone()),
         _ => {}
     }
+}
+
+#[tauri::command]
+fn check_updates(app: tauri::AppHandle) {
+    use tauri_plugin_dialog::DialogExt;
+    let _ = app
+        .dialog()
+        .message("当前版本未配置更新通道，请从发布页获取新版本。")
+        .title("检查更新")
+        .blocking_show();
+}
+
+#[tauri::command]
+fn show_about(app: tauri::AppHandle) {
+    use tauri_plugin_dialog::DialogExt;
+    let state = app.state::<DesktopState>();
+    let snapshot = runtime_snapshot(state.manager.spec());
+    let text = format!(
+        "CellSpatio {}\nPython: {}\nRscript: {}\nSeurat: {}\n更新通道: 未配置",
+        env!("CARGO_PKG_VERSION"),
+        snapshot["python"]["version"].as_str().unwrap_or("unknown"),
+        snapshot["r"]["path"].as_str().unwrap_or("missing"),
+        snapshot["r"]["seurat"].as_str().unwrap_or("missing"),
+    );
+    let _ = app
+        .dialog()
+        .message(text)
+        .title("关于 CellSpatio")
+        .blocking_show();
 }
 
 pub struct DesktopState {
@@ -507,11 +515,15 @@ fn save_window_rect(window: &tauri::Window, data_dir: &Path) {
     let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
         return;
     };
+    // inner_size/outer_position 返回物理像素，而恢复时按逻辑像素使用，这里统一换算成逻辑值。
+    let Ok(scale) = window.scale_factor() else {
+        return;
+    };
     let value = json!({
-        "width": size.width,
-        "height": size.height,
-        "x": position.x,
-        "y": position.y,
+        "width": size.width as f64 / scale,
+        "height": size.height as f64 / scale,
+        "x": position.x as f64 / scale,
+        "y": position.y as f64 / scale,
     });
     let _ = fs::write(data_dir.join("window.json"), value.to_string());
 }
@@ -639,7 +651,9 @@ pub fn run() {
             clear_llm_key,
             window_minimize,
             window_toggle_maximize,
-            window_close
+            window_close,
+            check_updates,
+            show_about
         ])
         .setup(|app| {
             let port = free_port().map_err(std::io::Error::other)?;
@@ -658,16 +672,23 @@ pub fn run() {
             let mut window_builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("CellSpatio")
                 .decorations(false)
-                .min_inner_size(1024.0, 700.0)
+                .visible(false)
+                .min_inner_size(720.0, 480.0)
                 .data_directory(webview_data)
                 .initialization_script(bridge_script(port, &token));
+            // 窗口尺寸用逻辑像素：默认与记忆值都夹到 1100×680，避免在 150% 缩放的
+            // 笔记本上把逻辑尺寸换算成超过屏幕的物理像素，导致右侧窗口按钮被裁掉。
             window_builder = match load_window_rect(&manager.data_dir()) {
-                Some((width, height, x, y)) => window_builder
-                    .inner_size(width, height)
+                Some((w, h, x, y)) => window_builder
+                    .inner_size(w.min(1100.0), h.min(680.0))
                     .position(x, y),
-                None => window_builder.inner_size(1280.0, 860.0),
+                None => window_builder.inner_size(1100.0, 680.0),
             };
-            window_builder.build()?;
+            let window = window_builder.build()?;
+            // 无边框窗口在 Windows 上仍会单独绘制一条原生菜单栏；改用自绘标题栏，
+            // 先隐藏菜单再显示窗口，避免启动瞬间闪出「文件/编辑/视图…」。
+            app.hide_menu()?;
+            let _ = window.show();
             if manager.spec().python.is_file() {
                 std::thread::spawn(move || {
                     manager.log_event("starting sidecar");

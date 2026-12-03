@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { requestResponse } from '@/lib/http'
 import { desktopInvoke } from '@/lib/host'
+import { AppTitleBar } from '@/components/AppChrome'
 
 interface SidecarStatus {
   running: boolean
@@ -63,7 +64,9 @@ export function DesktopStartup({ onReady }: { onReady: () => void }) {
   }, [attempt, onReady])
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+      <AppTitleBar state="正在启动" />
+      <main className="flex flex-1 items-center justify-center p-6">
       <section className="w-full max-w-xl rounded-xl border border-border bg-card p-8 shadow-sm">
         <p className="text-[11px] text-muted-foreground">CellSpatio</p>
         <h1 className="mt-3 text-2xl font-semibold">正在启动本地分析服务</h1>
@@ -96,6 +99,7 @@ export function DesktopStartup({ onReady }: { onReady: () => void }) {
           </p>
         )}
       </section>
-    </main>
+      </main>
+    </div>
   )
 }

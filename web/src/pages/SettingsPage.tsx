@@ -122,6 +122,20 @@ export function SettingsPage() {
                         <Button size="sm" variant="ghost" onClick={() => void copyDiagnostics()}>
                           复制诊断
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void desktopInvoke('check_updates').catch(() => undefined)}
+                        >
+                          检查更新
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void desktopInvoke('show_about').catch(() => undefined)}
+                        >
+                          关于
+                        </Button>
                       </div>
                       {runtime?.python.version && (
                         <dl className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">

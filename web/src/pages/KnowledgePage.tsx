@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Database, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { AppFooter } from '@/components/AppChrome'
+import { AppFooter, WindowControls } from '@/components/AppChrome'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
@@ -20,6 +20,7 @@ import {
   retryKnowledgeDocument,
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
+import { isDesktop } from '@/lib/host'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
@@ -130,13 +131,17 @@ export function KnowledgePage() {
     onFiles: (files) => importFiles(files),
     rejectMessage: (file) => `不支持的文件类型：${file.name}`,
   })
+  const desktop = isDesktop()
 
   return (
     <div
       className="relative flex min-h-dvh flex-col bg-background text-foreground"
       {...fileDrop.handlers}
     >
-    <header className="flex items-center justify-between border-b border-border px-6 py-3">
+    <header
+      data-tauri-drag-region="deep"
+      className="flex items-center justify-between border-b border-border px-6 py-3"
+    >
       <span className="text-sm font-semibold">本地知识库</span>
       <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
         <button
@@ -164,6 +169,7 @@ export function KnowledgePage() {
           设置
         </button>
       </nav>
+      {desktop && <WindowControls />}
     </header>
     <DropOverlay active={fileDrop.dragActive} />
     {fileDrop.message && (
