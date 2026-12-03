@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Database, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { AppFooter, WindowControls } from '@/components/AppChrome'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
@@ -20,7 +19,6 @@ import {
   retryKnowledgeDocument,
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
-import { isDesktop } from '@/lib/host'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
@@ -131,53 +129,18 @@ export function KnowledgePage() {
     onFiles: (files) => importFiles(files),
     rejectMessage: (file) => `不支持的文件类型：${file.name}`,
   })
-  const desktop = isDesktop()
-
   return (
     <div
-      className="relative flex min-h-dvh flex-col bg-background text-foreground"
+      className="relative flex min-h-0 flex-1 flex-col bg-background text-foreground"
       {...fileDrop.handlers}
     >
-    <header
-      data-tauri-drag-region="deep"
-      className="flex items-center justify-between border-b border-border px-6 py-3"
-    >
-      <span className="text-sm font-semibold">本地知识库</span>
-      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
-        <button
-          type="button"
-          aria-label="导航：工作台"
-          onClick={() => navigate('/workspace')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          工作台
-        </button>
-        <button
-          type="button"
-          aria-label="导航：主页"
-          onClick={() => navigate('/')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          主页
-        </button>
-        <button
-          type="button"
-          aria-label="导航：设置"
-          onClick={() => navigate('/settings')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          设置
-        </button>
-      </nav>
-      {desktop && <WindowControls />}
-    </header>
     <DropOverlay active={fileDrop.dragActive} />
     {fileDrop.message && (
       <div role="alert" className="border-b border-[color:var(--review)] bg-card px-6 py-1.5 text-xs">
         {fileDrop.message}
       </div>
     )}
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-6 py-8">
+    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 overflow-y-auto px-6 py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] text-muted-foreground">本地资料库</p>
@@ -291,7 +254,6 @@ export function KnowledgePage() {
         </DialogContent>
       </Dialog>
     </main>
-    <AppFooter />
     </div>
   )
 }

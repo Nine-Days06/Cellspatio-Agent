@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, Database, FolderOpen, LogIn, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { AppFooter, WindowControls } from '@/components/AppChrome'
 import {
   Dialog,
   DialogContent,
@@ -139,49 +138,16 @@ export function HomePage() {
 
   return (
     <div
-      className="relative flex min-h-dvh flex-col bg-background text-foreground"
+      className="relative flex min-h-0 flex-1 flex-col bg-background text-foreground"
       {...fileDrop.handlers}
     >
-    <header
-      data-tauri-drag-region="deep"
-      className="flex items-center justify-between border-b border-border px-6 py-3"
-    >
-      <span className="text-sm font-semibold">CellSpatio</span>
-      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
-        <button
-          type="button"
-          aria-label="导航：工作台"
-          onClick={() => navigate('/workspace')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          工作台
-        </button>
-        <button
-          type="button"
-          aria-label="导航：本地知识库"
-          onClick={() => navigate('/knowledge')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          本地知识库
-        </button>
-        <button
-          type="button"
-          aria-label="导航：设置"
-          onClick={() => navigate('/settings')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          设置
-        </button>
-      </nav>
-      {desktop && <WindowControls />}
-    </header>
     <DropOverlay active={fileDrop.dragActive} />
     {fileDrop.message && (
       <div role="alert" className="border-b border-[color:var(--review)] bg-card px-6 py-1.5 text-xs">
         {fileDrop.message}
       </div>
     )}
-    <main className="home-page relative flex flex-1 items-start justify-start overflow-hidden px-6 py-12 md:px-10">
+    <main className="home-page relative flex flex-1 items-start justify-start overflow-y-auto px-6 py-12 md:px-10">
       <section className="relative w-full max-w-3xl">
         <p className="text-[11px] text-muted-foreground">单细胞与空间组学工作台</p>
         <h1 className="mt-2 max-w-2xl text-2xl leading-tight font-semibold tracking-tight">
@@ -340,7 +306,6 @@ export function HomePage() {
         />
       )}
     </main>
-    <AppFooter />
     </div>
   )
 }

@@ -113,7 +113,7 @@ const railItems: {
   { id: 'settings', label: '设置', icon: Settings, path: '/settings' },
 ]
 
-export function AppRail({ active }: { active: RailSection }) {
+export function AppRail({ active }: { active?: RailSection }) {
   return (
     <nav aria-label="主导航" className="hidden w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-card py-2 md:flex">
       {railItems.map(({ id, label, icon: Icon, path }) => (
@@ -250,7 +250,7 @@ export function AppShell({
   showFooter = true,
   children,
 }: {
-  active: RailSection
+  active?: RailSection
   showFooter?: boolean
   children: ReactNode
 }) {

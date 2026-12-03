@@ -104,9 +104,16 @@ export default function App() {
           : route === '/settings'
             ? <SettingsPage />
             : <HomePage />
-  // 工作台与设置共用常驻外壳：外壳在页面 key 之外，切页时不重建。
-  const shellActive: RailSection | null =
-    route === '/workspace' ? 'workspace' : route === '/settings' ? 'settings' : null
+  // 所有主路由共用常驻外壳：外壳在页面 key 之外，切页时不重建。
+  const useShell = route === '/' || route === '/workspace' || route === '/knowledge' || route === '/settings'
+  const shellActive: RailSection | undefined =
+    route === '/workspace'
+      ? 'workspace'
+      : route === '/knowledge'
+        ? 'knowledge'
+        : route === '/settings'
+          ? 'settings'
+          : undefined
   // 以路径为 key：只播进入动画，不做退出动画，避免延迟真实导航。
   const content = (
     <div key={route} className="motion-page flex min-h-0 min-w-0 flex-1 flex-col">
@@ -115,7 +122,7 @@ export default function App() {
   )
   return (
     <>
-      {shellActive ? (
+      {useShell ? (
         <AppShell active={shellActive} showFooter={route !== '/workspace'}>
           {content}
         </AppShell>

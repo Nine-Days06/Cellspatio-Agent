@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api'
+import App from '@/App'
 import { HomePage } from '@/pages/HomePage'
 
 const fetchWorkspaceMock = vi.fn()
@@ -163,7 +164,7 @@ describe('HomePage', () => {
   })
 
   it('每条路由只有一个 banner/nav/contentinfo', () => {
-    render(<HomePage />)
+    render(<App />)
     expect(screen.getAllByRole('banner')).toHaveLength(1)
     expect(screen.getAllByRole('navigation')).toHaveLength(1)
     expect(screen.getAllByRole('contentinfo')).toHaveLength(1)

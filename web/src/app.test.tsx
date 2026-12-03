@@ -9,6 +9,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, listSessions: (...args: unknown[]) => listSessionsMock(...args) }
 })
 vi.mock('@/pages/ChatPage', () => ({ ChatPage: () => <div>chat-page</div> }))
+vi.mock('@/pages/KnowledgePage', () => ({ KnowledgePage: () => <div>knowledge-page</div> }))
 
 afterEach(() => {
   window.history.pushState({}, '', '/')
@@ -40,7 +41,7 @@ describe('App 页面容器', () => {
     )
   })
 
-  it('工作台与设置共用常驻外壳，切换时外壳不重建', () => {
+  it('主路由共用常驻外壳，切换时外壳不重建', () => {
     window.history.pushState({}, '', '/workspace')
     const { container } = render(<App />)
 
@@ -50,6 +51,14 @@ describe('App 页面容器', () => {
 
     act(() => {
       window.history.pushState({}, '', '/settings')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+
+    expect(container.querySelector('[data-testid="app-shell"]')).toBe(shell)
+    expect(container.querySelectorAll('[data-testid="app-titlebar"]')).toHaveLength(1)
+
+    act(() => {
+      window.history.pushState({}, '', '/knowledge')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
 
