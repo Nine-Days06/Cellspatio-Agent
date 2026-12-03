@@ -177,6 +177,7 @@ describe('HomePage', () => {
     render(<App />)
     expect(screen.getAllByRole('banner')).toHaveLength(1)
     expect(screen.getAllByRole('navigation')).toHaveLength(1)
+    expect(screen.getAllByRole('main')).toHaveLength(1)
     expect(screen.getAllByRole('contentinfo')).toHaveLength(1)
   })
 })

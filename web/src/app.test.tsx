@@ -29,26 +29,25 @@ afterEach(() => {
 })
 
 describe('App 页面容器', () => {
-  it('首页在动效容器内，标题保持可访问名称', () => {
+  it('首页在常驻外壳内，landmark 结构单一', () => {
     window.history.pushState({}, '', '/')
     render(<App />)
 
-    expect(
-      screen.getByRole('heading', { name: '继续你的分析' }),
-    ).toBeInTheDocument()
-    expect(document.querySelector('.motion-page')).toContainElement(
-      screen.getByRole('heading', { name: '继续你的分析' }),
-    )
+    const shell = document.querySelector('[data-testid="app-shell"]')
+    expect(shell).not.toBeNull()
+    expect(shell).toContainElement(screen.getByRole('heading', { name: '继续你的分析' }))
+    expect(screen.getAllByRole('banner')).toHaveLength(1)
+    expect(screen.getAllByRole('navigation')).toHaveLength(1)
+    expect(screen.getAllByRole('main')).toHaveLength(1)
+    expect(screen.getAllByRole('contentinfo')).toHaveLength(1)
   })
 
-  it('登录页在动效容器内，标题保持可访问名称', () => {
+  it('登录页不在外壳内，标题保持可访问名称', () => {
     window.history.pushState({}, '', '/login')
     render(<App />)
 
     expect(screen.getByRole('heading', { name: '登录管理账户' })).toBeInTheDocument()
-    expect(document.querySelector('.motion-page')).toContainElement(
-      screen.getByRole('heading', { name: '登录管理账户' }),
-    )
+    expect(document.querySelector('[data-testid="app-shell"]')).toBeNull()
   })
 
   it('主路由共用常驻外壳，切换时外壳不重建', () => {
@@ -58,6 +57,7 @@ describe('App 页面容器', () => {
     const shell = container.querySelector('[data-testid="app-shell"]')
     expect(shell).not.toBeNull()
     expect(container.querySelectorAll('[data-testid="app-titlebar"]')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '工作台' })).toHaveAttribute('aria-current', 'page')
 
     act(() => {
       window.history.pushState({}, '', '/settings')
@@ -66,6 +66,7 @@ describe('App 页面容器', () => {
 
     expect(container.querySelector('[data-testid="app-shell"]')).toBe(shell)
     expect(container.querySelectorAll('[data-testid="app-titlebar"]')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '设置' })).toHaveAttribute('aria-current', 'page')
 
     act(() => {
       window.history.pushState({}, '', '/knowledge')
@@ -74,6 +75,7 @@ describe('App 页面容器', () => {
 
     expect(container.querySelector('[data-testid="app-shell"]')).toBe(shell)
     expect(container.querySelectorAll('[data-testid="app-titlebar"]')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '知识库' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('桌面启动恢复到仍存在的上次会话', async () => {

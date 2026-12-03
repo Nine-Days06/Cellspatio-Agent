@@ -115,7 +115,10 @@ const railItems: {
 
 export function AppRail({ active }: { active?: RailSection }) {
   return (
-    <nav aria-label="主导航" className="hidden w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-card py-2 md:flex">
+    <nav
+      aria-label="主导航"
+      className="order-2 flex w-full shrink-0 flex-row items-center justify-center gap-1 border-t border-border bg-card py-1 md:order-none md:w-14 md:flex-col md:justify-start md:border-t-0 md:border-r md:py-2"
+    >
       {railItems.map(({ id, label, icon: Icon, path }) => (
         <button
           key={id}
@@ -135,7 +138,7 @@ export function AppRail({ active }: { active?: RailSection }) {
         type="button"
         aria-label="项目与会话"
         onClick={() => window.dispatchEvent(new CustomEvent('cellspatio:focus-projects'))}
-        className="grid size-9 place-items-center rounded-[5px] text-muted-foreground hover:bg-muted hover:text-foreground min-[1360px]:hidden"
+        className="hidden size-9 place-items-center rounded-[5px] text-muted-foreground hover:bg-muted hover:text-foreground md:grid min-[1360px]:hidden"
       >
         <FolderTree className="size-4" aria-hidden="true" />
       </button>
@@ -262,7 +265,7 @@ export function AppShell({
       <AppTitleBar />
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <AppRail active={active} />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+        <div className="order-1 flex min-h-0 min-w-0 flex-1 flex-col md:order-none">{children}</div>
       </div>
       {showFooter && <AppFooter />}
     </div>
