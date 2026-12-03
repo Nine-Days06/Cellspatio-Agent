@@ -7,6 +7,7 @@ import { reportError } from './lib/errorLog'
 import { ChatPage } from './pages/ChatPage'
 import { CommandPalette } from './components/CommandPalette'
 import { GlobalCommands } from './components/GlobalCommands'
+import { AppShell, type RailSection } from './components/AppChrome'
 import { DesktopStartup } from './pages/DesktopStartup'
 import { HomePage } from './pages/HomePage'
 import { KnowledgePage } from './pages/KnowledgePage'
@@ -103,12 +104,26 @@ export default function App() {
           : route === '/settings'
             ? <SettingsPage />
             : <HomePage />
+  // 工作台与设置共用常驻外壳：外壳在页面 key 之外，切页时不重建。
+  const shellActive: RailSection | null =
+    route === '/workspace' ? 'workspace' : route === '/settings' ? 'settings' : null
   // 以路径为 key：只播进入动画，不做退出动画，避免延迟真实导航。
-  return (
-    <div key={route} className="motion-page">
+  const content = (
+    <div key={route} className="motion-page flex min-h-0 min-w-0 flex-1 flex-col">
       {page}
+    </div>
+  )
+  return (
+    <>
+      {shellActive ? (
+        <AppShell active={shellActive} showFooter={route !== '/workspace'}>
+          {content}
+        </AppShell>
+      ) : (
+        <div key={route} className="motion-page">{page}</div>
+      )}
       <CommandPalette />
       <GlobalCommands />
-    </div>
+    </>
   )
 }

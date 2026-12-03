@@ -138,7 +138,7 @@ body {
 .confirm-dock > [data-testid] { max-width: 72rem; margin-inline: auto; }
 
 /* 语义动效类：组件只挂类名，不写内联动画；时长全部来自上面的场景令牌。 */
-.motion-page { animation: motion-page-in var(--motion-page) var(--motion-ease-enter) backwards; }
+.motion-page { animation: motion-page-in var(--motion-hint) var(--motion-ease) backwards; }
 .motion-enter-up { animation: motion-enter-up var(--motion-enter) var(--motion-ease-enter) backwards; }
 .motion-fade { animation: motion-fade-in var(--motion-enter) var(--motion-ease) backwards; }
 .motion-fade-fast { animation: motion-fade-in var(--motion-hint) var(--motion-ease) backwards; }
@@ -193,7 +193,8 @@ html.theme-transition body {
   animation: motion-fade-in var(--motion-hint) var(--motion-ease) backwards;
 }
 
-@keyframes motion-page-in { from { opacity: 0; translate: 0 8px; } }
+/* 切页只做极短淡入，不做垂直位移，避免"整页刷新"的观感。 */
+@keyframes motion-page-in { from { opacity: 0; } }
 @keyframes motion-enter-up { from { opacity: 0; translate: 0 6px; } }
 @keyframes motion-fade-in { from { opacity: 0; } }
 @keyframes motion-icon-in { from { opacity: 0; rotate: -90deg; } }

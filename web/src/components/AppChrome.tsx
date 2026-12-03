@@ -3,7 +3,7 @@
  * 只负责表现与导航；业务状态由各页面传入，避免外壳复制页面状态。
  */
 import { BookOpen, FolderTree, LayoutPanelLeft, Minus, Settings, Square, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { navigate } from '@/lib/navigation'
 import { clearError } from '@/lib/errorLog'
@@ -26,6 +26,7 @@ export function AppTitleBar({
   const desktop = isDesktop()
   return (
     <header
+      data-testid="app-titlebar"
       data-tauri-drag-region="deep"
       className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-card px-3 select-none"
     >
@@ -237,5 +238,33 @@ export function AppFooter() {
       </span>
       <span>{APP_VERSION}</span>
     </footer>
+  )
+}
+
+/** 常驻应用外壳：标题栏 + 左侧导航 + 内容区 + 可选页脚。
+ *
+ * 由路由容器在页面 key 之外渲染，切页时外壳保持挂载，只替换内容区。
+ */
+export function AppShell({
+  active,
+  showFooter = true,
+  children,
+}: {
+  active: RailSection
+  showFooter?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div
+      data-testid="app-shell"
+      className="flex h-dvh flex-col overflow-hidden bg-background text-foreground"
+    >
+      <AppTitleBar />
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <AppRail active={active} />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+      </div>
+      {showFooter && <AppFooter />}
+    </div>
   )
 }

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
 import { LAST_SESSION_KEY } from '@/lib/resume'
@@ -38,6 +38,23 @@ describe('App 页面容器', () => {
     expect(document.querySelector('.motion-page')).toContainElement(
       screen.getByRole('heading', { name: '登录管理账户' }),
     )
+  })
+
+  it('工作台与设置共用常驻外壳，切换时外壳不重建', () => {
+    window.history.pushState({}, '', '/workspace')
+    const { container } = render(<App />)
+
+    const shell = container.querySelector('[data-testid="app-shell"]')
+    expect(shell).not.toBeNull()
+    expect(container.querySelectorAll('[data-testid="app-titlebar"]')).toHaveLength(1)
+
+    act(() => {
+      window.history.pushState({}, '', '/settings')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+
+    expect(container.querySelector('[data-testid="app-shell"]')).toBe(shell)
+    expect(container.querySelectorAll('[data-testid="app-titlebar"]')).toHaveLength(1)
   })
 
   it('桌面启动恢复到仍存在的上次会话', async () => {

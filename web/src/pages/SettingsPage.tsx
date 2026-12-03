@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { AppFooter, AppRail, AppTitleBar } from '@/components/AppChrome'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { LlmSettingsForm } from '@/components/LlmSettingsForm'
 import { ThemeToggle } from '@/components/ThemeToggle'
@@ -64,11 +63,8 @@ export function SettingsPage() {
     : [{ id: 'settings-appearance', label: '外观' }]
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-      <AppTitleBar />
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <AppRail active="settings" />
-        <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
           <header className="mb-6">
             <p className="text-[11px] text-muted-foreground">CellSpatio</p>
             <h1 className="mt-1 text-xl font-semibold tracking-tight">设置</h1>
@@ -183,9 +179,7 @@ export function SettingsPage() {
               )}
             </div>
           </div>
-        </main>
-      </div>
-      <AppFooter />
+      </main>
     </div>
   )
 }
