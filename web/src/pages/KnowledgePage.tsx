@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Database, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -13,20 +14,15 @@ import {
 import {
   clearKnowledgeLibrary,
   deleteKnowledgeDocument,
-  fetchKnowledgeLibrary,
   importKnowledgeDocument,
-  listProjects,
   retryKnowledgeDocument,
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
+import { queryKeys, useKnowledgeLibrary, useProjects } from '@/lib/queries'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
-import type {
-  KnowledgeDocument,
-  KnowledgeLibraryView,
-  Project,
-} from '@/lib/types'
+import type { KnowledgeDocument } from '@/lib/types'
 
 const bytesText = (value: number) => {
   if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`
@@ -35,8 +31,12 @@ const bytesText = (value: number) => {
 }
 
 export function KnowledgePage() {
-  const [library, setLibrary] = useState<KnowledgeLibraryView | null>(null)
-  const [projectOptions, setProjectOptions] = useState<Project[]>([])
+  const libraryQuery = useKnowledgeLibrary()
+  const projectsQuery = useProjects()
+  const library = libraryQuery.data ?? null
+  const projectOptions = projectsQuery.data?.projects ?? []
+  const loading = libraryQuery.isPending
+  const queryClient = useQueryClient()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -54,20 +54,15 @@ export function KnowledgePage() {
   )
 
   useEffect(() => {
-    void refresh()
-  }, [])
+    const err = libraryQuery.error ?? projectsQuery.error
+    if (err) setError(err instanceof Error ? err.message : '无法读取本地知识库')
+  }, [libraryQuery.error, projectsQuery.error])
 
   async function refresh() {
-    try {
-      const [nextLibrary, nextProjects] = await Promise.all([
-        fetchKnowledgeLibrary(),
-        listProjects(),
-      ])
-      setLibrary(nextLibrary)
-      setProjectOptions(nextProjects.projects)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '无法读取本地知识库')
-    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeLibrary() }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects() }),
+    ])
   }
 
   async function importFiles(files: FileList | File[] | null) {
@@ -162,15 +157,15 @@ export function KnowledgePage() {
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">文档</CardTitle></CardHeader>
-          <CardContent><p className="text-3xl font-semibold">{library?.stats.documents ?? 0}</p></CardContent>
+          <CardContent><p className="text-3xl font-semibold">{library ? library.stats.documents : '—'}</p></CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">可检索</CardTitle></CardHeader>
-          <CardContent><p className="text-3xl font-semibold">{library?.stats.ready ?? 0}</p></CardContent>
+          <CardContent><p className="text-3xl font-semibold">{library ? library.stats.ready : '—'}</p></CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">占用</CardTitle></CardHeader>
-          <CardContent><p className="text-3xl font-semibold">{bytesText(library?.stats.bytes ?? 0)}</p></CardContent>
+          <CardContent><p className="text-3xl font-semibold">{library ? bytesText(library.stats.bytes) : '—'}</p></CardContent>
         </Card>
       </div>
 
@@ -211,7 +206,7 @@ export function KnowledgePage() {
           </div>
         </CardHeader>
         <CardContent className="space-y-2">
-          {documents.length ? documents.map((document) => (
+          {loading ? <p className="py-8 text-center text-sm text-muted-foreground">正在读取…</p> : documents.length ? documents.map((document) => (
             <div key={document.doc_id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{document.title}</p>

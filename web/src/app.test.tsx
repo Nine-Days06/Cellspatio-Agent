@@ -1,5 +1,7 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render as renderBase, screen, waitFor } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from '@/App'
 import { LAST_SESSION_KEY } from '@/lib/resume'
 
@@ -10,6 +12,14 @@ vi.mock('@/lib/api', async (importOriginal) => {
 })
 vi.mock('@/pages/ChatPage', () => ({ ChatPage: () => <div>chat-page</div> }))
 vi.mock('@/pages/KnowledgePage', () => ({ KnowledgePage: () => <div>knowledge-page</div> }))
+
+function render(ui: ReactElement) {
+  return renderBase(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      {ui}
+    </QueryClientProvider>,
+  )
+}
 
 afterEach(() => {
   window.history.pushState({}, '', '/')

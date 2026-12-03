@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Database, FolderOpen, LogIn, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -22,10 +22,11 @@ import {
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { isDesktop } from '@/lib/host'
+import { useProjects, useSessions } from '@/lib/queries'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
 import { OnboardingWizard } from '@/components/OnboardingWizard'
-import type { LlmSettingsView, Project, SessionSummary, WorkspaceInfo } from '@/lib/types'
+import type { LlmSettingsView, WorkspaceInfo } from '@/lib/types'
 
 export function HomePage() {
   const [busy, setBusy] = useState<'trial' | 'workspace' | null>(null)
@@ -33,9 +34,17 @@ export function HomePage() {
   const [error, setError] = useState('')
   const [llmView, setLlmView] = useState<LlmSettingsView | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
-  const [recentProjects, setRecentProjects] = useState<Project[]>([])
-  const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([])
   const desktop = isDesktop()
+  const projectsQuery = useProjects()
+  const sessionsQuery = useSessions()
+  const recentProjects = useMemo(
+    () => (projectsQuery.data?.projects ?? []).filter((project) => !project.archived_at).slice(0, 4),
+    [projectsQuery.data],
+  )
+  const recentSessions = useMemo(
+    () => (sessionsQuery.data?.sessions ?? []).filter((session) => !session.archived_at).slice(0, 4),
+    [sessionsQuery.data],
+  )
   const fileDrop = useFileDrop({
     accept: (file) => /\.(csv|zip)$/i.test(file.name),
     onFiles: async (files) => {
@@ -51,16 +60,6 @@ export function HomePage() {
   })
 
   useEffect(() => {
-    void Promise.all([listProjects(true), listSessions(true)])
-      .then(([projects, sessions]) => {
-        setRecentProjects(
-          projects.projects.filter((project) => !project.archived_at).slice(0, 4),
-        )
-        setRecentSessions(
-          sessions.sessions.filter((session) => !session.archived_at).slice(0, 4),
-        )
-      })
-      .catch(() => undefined)
     if (desktop) {
       void fetchLlmSettings()
         .then((view) => {

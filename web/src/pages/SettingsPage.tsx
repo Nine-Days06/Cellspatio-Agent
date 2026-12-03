@@ -5,30 +5,51 @@ import { ThemeToggle } from '@/components/ThemeToggle'
 import { Button } from '@/components/ui/button'
 import { desktopInvoke, isDesktop } from '@/lib/host'
 
+type DesktopPaths = { dataDir: string; logsDir: string }
+type RuntimeReport = {
+  python: { version: string | null }
+  r: { present: boolean; seurat: string | null }
+  requirements: string
+}
+
+// 模块级缓存：切回设置页时复用已读取的数据，避免重复 IPC。
+let pathsCache: DesktopPaths | null = null
+let runtimeCache: RuntimeReport | null = null
+
 /** 统一设置：主题、数据目录、模型与知识连接。 */
 export function SettingsPage() {
   const desktop = isDesktop()
-  const [paths, setPaths] = useState<{ dataDir: string; logsDir: string } | null>(null)
-  const [runtime, setRuntime] = useState<{
-    python: { version: string | null }
-    r: { present: boolean; seurat: string | null }
-    requirements: string
-  } | null>(null)
+  const [paths, setPaths] = useState<DesktopPaths | null>(pathsCache)
+  const [runtime, setRuntime] = useState<RuntimeReport | null>(runtimeCache)
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
     if (!desktop) return
-    void desktopInvoke<{ dataDir: string; logsDir: string }>('desktop_paths')
-      .then(setPaths)
-      .catch((err: unknown) => setNotice(err instanceof Error ? err.message : '无法读取数据目录'))
-    void desktopInvoke<typeof runtime>('runtime_report').then(setRuntime).catch(() => {})
+    if (!pathsCache) {
+      void desktopInvoke<DesktopPaths>('desktop_paths')
+        .then((next) => {
+          pathsCache = next
+          setPaths(next)
+        })
+        .catch((err: unknown) => setNotice(err instanceof Error ? err.message : '无法读取数据目录'))
+    }
+    if (!runtimeCache) {
+      void desktopInvoke<RuntimeReport>('runtime_report')
+        .then((next) => {
+          runtimeCache = next
+          setRuntime(next)
+        })
+        .catch(() => {})
+    }
   }, [desktop])
 
   async function chooseDataDir(): Promise<void> {
     try {
       const selected = await desktopInvoke<string | null>('pick_data_dir')
-      if (selected) {
-        setPaths((current) => (current ? { ...current, dataDir: selected } : current))
+      if (selected && paths) {
+        const next = { ...paths, dataDir: selected }
+        pathsCache = next
+        setPaths(next)
         setNotice('数据目录已保存，重启应用后生效。')
       }
     } catch (err) {
