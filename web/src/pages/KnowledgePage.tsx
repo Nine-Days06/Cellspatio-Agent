@@ -19,6 +19,7 @@ import {
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { queryKeys, useKnowledgeLibrary, useProjects } from '@/lib/queries'
+import { useRememberScroll, useRouteState } from '@/lib/routeState'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
@@ -41,7 +42,8 @@ export function KnowledgePage() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
-  const [projectFilter, setProjectFilter] = useState('')
+  const [projectFilter, setProjectFilter] = useRouteState('/knowledge', 'projectFilter', '')
+  const scrollRef = useRememberScroll<HTMLElement>('/knowledge')
   const fileRef = useRef<HTMLInputElement>(null)
   const projects = Array.from(
     new Set([
@@ -135,7 +137,7 @@ export function KnowledgePage() {
         {fileDrop.message}
       </div>
     )}
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 overflow-y-auto px-6 py-8">
+    <main ref={scrollRef} className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 overflow-y-auto px-6 py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] text-muted-foreground">本地资料库</p>
