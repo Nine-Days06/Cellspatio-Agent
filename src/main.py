@@ -78,7 +78,9 @@ class CellSpatioAgent:
         self.llm_model = llm_model
         self.llm_configured = llm_configured
         # 推理强度是全局默认：持久化在 llm.json，按供应商预设决定参数样式。
-        self.llm_reasoning_effort = settings.reasoning_effort
+        self.llm_reasoning_effort = self._valid_effort(
+            settings.provider or LLM_PROVIDER, llm_model, settings.reasoning_effort
+        )
         self.llm_effort_style = self._effort_style(settings.provider or LLM_PROVIDER, llm_model)
 
         # 初始化各个组件
@@ -276,11 +278,22 @@ class CellSpatioAgent:
 
     def _effort_style(self, provider: str, model: str) -> str:
         """按模型目录的能力决定参数样式；目录缺项时回退供应商预设。"""
+        preset = find_preset(provider) or {}
+        if preset.get("effort_param") == "thinking":
+            return "thinking"
         catalog = getattr(self, "model_catalog", None)
         for item in (catalog.models_for(provider) if catalog is not None else None) or []:
             if item.get("id") == model:
                 return item.get("effort_param", "")
-        return (find_preset(provider) or {}).get("effort_param", "")
+        return preset.get("effort_param", "")
+
+    def _valid_effort(self, provider: str, model: str, effort: str) -> str:
+        """只保留模型目录确认过的档位；未知模型或无目录时清空。"""
+        catalog = getattr(self, "model_catalog", None)
+        for item in (catalog.models_for(provider) if catalog is not None else None) or []:
+            if item.get("id") == model:
+                return effort if effort in (item.get("efforts") or []) else ""
+        return ""
 
     def apply_llm(
         self,
@@ -325,7 +338,7 @@ class CellSpatioAgent:
         ]
 
     def clear_llm_key(self, provider: str | None = None) -> None:
-        """清空指定供应商的内存 Key；不传则清空全部。"""
+        """清空指定供应商的内存 Key；已建立客户端保留到下次切换。"""
         if provider:
             self.llm_api_keys.pop(provider, None)
             return

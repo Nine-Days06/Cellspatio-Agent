@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from src.llm_settings import PRESETS, build_llm_client
+from src.llm_settings import PRESETS, build_llm_client, find_preset
 
 router = APIRouter(prefix="/api/llm", tags=["llm"])
 logger = logging.getLogger(__name__)
@@ -122,13 +122,17 @@ def _validate_disabled(
         unknown = next((item for item in added if item not in allowed.get(target, [])), "")
         if unknown:
             raise HTTPException(status_code=400, detail=f"模型不存在：{unknown}")
-    target_model = model.strip() or next(iter(allowed.get(provider, [])), "")
+    target_model = model.strip() or next(
+        iter((find_preset(provider) or {}).get("models") or []), ""
+    )
     if target_model and target_model in disabled.get(provider, []):
         raise HTTPException(status_code=400, detail="请先切换模型，再禁用当前模型")
 
 
 def _model_efforts(presets: list[dict[str, Any]], provider: str, model: str) -> list[str]:
     """取当前模型声明的强度档位；找不到模型时视为无档位。"""
+    if not model:
+        model = next(iter((find_preset(provider) or {}).get("models") or []), "")
     for preset in presets:
         if preset["id"] != provider:
             continue
@@ -152,6 +156,7 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
     if not hasattr(agent, "apply_llm"):
         raise HTTPException(status_code=400, detail="当前进程不支持热切换模型")
     provided_key = (body.api_key or "").strip()
+    model_name = body.model.strip()
     catalog = getattr(request.app.state, "model_catalog", None)
     connected = set(getattr(agent, "connected_providers", lambda: [])())
     presets = [_preset_view(preset, catalog, connected) for preset in PRESETS]
@@ -162,7 +167,7 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
             connected,
             store.get().disabled_models,
             body.provider,
-            body.model,
+            model_name,
             provided_key,
         )
     # 缺省时也按新模型归一，避免设置页切模型后把旧档位写下去。
@@ -170,14 +175,14 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
         body.reasoning_effort if body.reasoning_effort is not None else store.get().reasoning_effort
     )
     effort = effort.strip()
-    if effort and effort not in _model_efforts(presets, body.provider, body.model):
+    if effort and effort not in _model_efforts(presets, body.provider, model_name):
         effort = ""
     applied = True
     try:
         # 未重填 Key 时由 agent 复用环境里的已保存 Key，保证换供应商/模型也能热切换。
         agent.apply_llm(
             body.provider,
-            body.model,
+            model_name,
             body.base_url,
             provided_key,
             reasoning_effort=effort,
@@ -188,7 +193,7 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         applied = False
         agent.llm_configured = False
-    model = getattr(agent, "llm_model", body.model) if applied else body.model
+    model = getattr(agent, "llm_model", model_name) if applied else model_name
     store.save(
         provider=body.provider,
         model=model,

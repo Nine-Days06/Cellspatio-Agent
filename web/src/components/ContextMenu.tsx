@@ -22,6 +22,7 @@ export function ContextMenu({
   onClose,
   ariaLabel = '上下文菜单',
   placeAbove = false,
+  wrapLabels = false,
   className,
 }: {
   open: boolean
@@ -31,6 +32,7 @@ export function ContextMenu({
   onClose: () => void
   ariaLabel?: string
   placeAbove?: boolean
+  wrapLabels?: boolean
   className?: string
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
@@ -122,7 +124,9 @@ export function ContextMenu({
             )}
           >
             {item.icon}
-            <span className="truncate">{item.label}</span>
+            <span className={cn(wrapLabels ? 'whitespace-normal break-words' : 'truncate')}>
+              {item.label}
+            </span>
             {item.checked && <span className="ml-auto text-xs">✓</span>}
           </button>
         </Fragment>

@@ -31,7 +31,12 @@ _PAYLOAD = {
                 "id": "glm-4.7",
                 "name": "GLM-4.7",
                 "reasoning_options": [{"type": "toggle"}],
-            }
+            },
+            "glm-5.3": {
+                "id": "glm-5.3",
+                "name": "GLM-5.3",
+                "reasoning_options": {"type": "effort", "values": ["low", "high", "max"]},
+            },
         }
     },
     "not-a-preset": {"models": {"x": {"id": "x"}}},
@@ -50,10 +55,13 @@ def test_build_catalog_crops_unknown_providers_and_maps_efforts():
 
 
 def test_build_catalog_maps_toggle_to_on():
-    model = build_catalog(_PAYLOAD)["zhipu"][0]
+    zhipu = {model["id"]: model for model in build_catalog(_PAYLOAD)["zhipu"]}
 
-    assert model["efforts"] == ["on"]
-    assert model["effort_param"] == "thinking"
+    assert zhipu["glm-4.7"]["efforts"] == ["on"]
+    assert zhipu["glm-4.7"]["effort_param"] == "thinking"
+    # 智谱客户端只支持 thinking 开关，目录里的 effort 档位降为开关。
+    assert zhipu["glm-5.3"]["efforts"] == ["on"]
+    assert zhipu["glm-5.3"]["effort_param"] == "thinking"
 
 
 def test_fetch_failure_falls_back_to_static(tmp_path: Path):
@@ -76,3 +84,15 @@ def test_cache_is_reused_without_network(tmp_path: Path):
     reloaded = ModelCatalog(path, fetcher=no_fetch)
 
     assert reloaded.models_for("openai")[0]["id"] == "gpt-5.4"
+
+
+def test_legacy_cache_without_version_is_discarded(tmp_path: Path):
+    path = tmp_path / "models_dev.json"
+    path.write_text(
+        '{"providers": {"openai": [{"id": "text-embedding-3-large"}]}}',
+        encoding="utf-8",
+    )
+
+    catalog = ModelCatalog(path, fetcher=lambda url: _PAYLOAD)
+
+    assert catalog.models_for("openai") is None

@@ -194,7 +194,8 @@ export function ComposerModelPicker() {
         onClose={() => setMenu(null)}
         ariaLabel="选择模型"
         placeAbove
-        className="min-w-56 max-w-80"
+        wrapLabels
+        className="min-w-56 max-w-[28rem]"
       />
       <ContextMenu
         open={menu?.kind === 'effort'}

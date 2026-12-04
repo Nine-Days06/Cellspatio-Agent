@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 MODELS_DEV_URL = "https://models.dev/api.json"
 CACHE_TTL_SECONDS = 24 * 60 * 60
 _FETCH_TIMEOUT_SECONDS = 10
+_CACHE_VERSION = 2
 
 
 def _reasoning(model: dict[str, Any]) -> tuple[list[str], str]:
@@ -53,6 +54,9 @@ def build_catalog(payload: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             if isinstance(outputs, list) and outputs and "text" not in outputs:
                 continue
             efforts, effort_param = _reasoning(model)
+            # 智谱客户端只接受 thinking 开关，目录里的 effort 档位无法透传。
+            if efforts and preset.get("effort_param") == "thinking":
+                efforts, effort_param = ["on"], "thinking"
             models.append(
                 {
                     "id": str(model.get("id") or model_id),
@@ -122,20 +126,37 @@ class ModelCatalog:
     def _load_cache(self) -> None:
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
-            providers = payload.get("providers")
-            fetched_at = float(payload.get("fetched_at") or 0)
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, AttributeError):
             return
-        if isinstance(providers, dict):
-            self._providers = providers
-            self._fetched_at = fetched_at
+        if not isinstance(payload, dict) or payload.get("version") != _CACHE_VERSION:
+            return
+        providers = payload.get("providers")
+        if not isinstance(providers, dict):
+            return
+        # 旧版缓存没有版本号；升级后丢弃，等后台刷新，避免带出非文本模型。
+        self._providers = {
+            provider: [model for model in models if isinstance(model, dict) and model.get("id")]
+            for provider, models in providers.items()
+            if isinstance(provider, str) and isinstance(models, list)
+        }
+        try:
+            self._fetched_at = float(payload.get("fetched_at") or 0)
+        except (TypeError, ValueError):
+            self._fetched_at = 0
 
     def _write_cache(self, providers: dict[str, list[dict[str, Any]]], fetched_at: float) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temp = self.path.with_suffix(".tmp")
             temp.write_text(
-                json.dumps({"fetched_at": fetched_at, "providers": providers}, ensure_ascii=False),
+                json.dumps(
+                    {
+                        "version": _CACHE_VERSION,
+                        "fetched_at": fetched_at,
+                        "providers": providers,
+                    },
+                    ensure_ascii=False,
+                ),
                 encoding="utf-8",
             )
             temp.replace(self.path)

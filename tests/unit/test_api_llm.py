@@ -236,6 +236,37 @@ def test_llm_clears_unsupported_reasoning_effort(tmp_path: Path, monkeypatch) ->
     assert ctx.efforts == ["", "high", ""]
 
 
+def test_llm_normalizes_effort_against_default_model(tmp_path: Path, monkeypatch) -> None:
+    catalog = ModelCatalog(
+        tmp_path / "models_dev.json",
+        fetcher=lambda url: {
+            "openai": {
+                "models": {
+                    "gpt-4o": {
+                        "id": "gpt-4o",
+                        "reasoning_options": {"type": "effort", "values": ["low", "high"]},
+                    },
+                    "gpt-5.4": {
+                        "id": "gpt-5.4",
+                        "reasoning_options": {"type": "effort", "values": ["low", "high"]},
+                    },
+                }
+            }
+        },
+    )
+    assert catalog.refresh_now() is True
+    client, ctx = _client(tmp_path, monkeypatch, catalog)
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={"provider": "openai", "model": "", "reasoning_effort": "high"},
+    )
+
+    assert response.json()["reasoning_effort"] == "high"
+    assert ctx.efforts == ["high"]
+
+
 def test_llm_disabled_models_round_trip(tmp_path: Path, monkeypatch) -> None:
     client, _ = _client(tmp_path, monkeypatch)
 
@@ -301,6 +332,18 @@ def test_llm_keeps_stale_disabled_entries_after_key_removal(tmp_path: Path, monk
 
     assert response.status_code == 200
     assert response.json()["disabled_models"] == {"openai": ["gpt-4o-mini"]}
+
+    rejected = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={
+            "provider": "ollama",
+            "model": "llama3.2",
+            "disabled_models": {"deepseek": ["deepseek-chat"]},
+        },
+    )
+    assert rejected.status_code == 400
+    assert "未连接" in rejected.json()["detail"]
 
 
 def test_llm_rejects_unknown_disabled_model(tmp_path: Path, monkeypatch) -> None:
@@ -505,3 +548,26 @@ def test_apply_llm_syncs_reasoning_effort_to_runtime(monkeypatch) -> None:
 
     assert agent.agent_runtime.reasoning_effort == "medium"
     assert agent.agent_runtime.effort_style == "thinking"
+
+
+def test_startup_drops_effort_not_in_catalog(tmp_path: Path) -> None:
+    catalog = ModelCatalog(
+        tmp_path / "models_dev.json",
+        fetcher=lambda url: {
+            "openai": {
+                "models": {
+                    "gpt-5.4": {
+                        "id": "gpt-5.4",
+                        "reasoning_options": {"type": "effort", "values": ["high"]},
+                    }
+                }
+            }
+        },
+    )
+    assert catalog.refresh_now() is True
+    agent = CellSpatioAgent.__new__(CellSpatioAgent)
+    agent.model_catalog = catalog
+
+    assert agent._valid_effort("openai", "gpt-5.4", "high") == "high"
+    assert agent._valid_effort("openai", "gpt-5.4", "low") == ""
+    assert agent._valid_effort("openai", "gpt-4o", "high") == ""
