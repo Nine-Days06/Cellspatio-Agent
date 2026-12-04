@@ -690,5 +690,6 @@ export interface LlmSettingsView {
   onboarded: boolean
   configured: boolean
   connected: string[]
+  disabled_models: Record<string, string[]>
   presets: LlmPreset[]
 }

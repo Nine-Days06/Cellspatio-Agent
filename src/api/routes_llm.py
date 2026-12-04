@@ -22,6 +22,7 @@ class SettingsBody(BaseModel):
     base_url: str = ""
     api_key: str | None = None
     reasoning_effort: str | None = None
+    disabled_models: dict[str, list[str]] | None = None
     onboarded: bool | None = None
 
 
@@ -67,6 +68,7 @@ def _view(request: Request) -> dict[str, Any]:
         "model": settings.model,
         "base_url": settings.base_url,
         "reasoning_effort": settings.reasoning_effort,
+        "disabled_models": settings.disabled_models,
         "onboarded": settings.onboarded,
         "configured": bool(getattr(agent, "llm_configured", False)),
         "connected": sorted(connected),
@@ -98,6 +100,30 @@ def _preset_view(preset: dict[str, Any], catalog: Any, connected: set[str]) -> d
     }
 
 
+def _validate_disabled(
+    disabled: dict[str, list[str]],
+    presets: list[dict[str, Any]],
+    connected: set[str],
+    provider: str,
+    model: str,
+    api_key: str,
+) -> None:
+    """禁用项只允许已连接供应商下真实存在的模型，且不能禁用待生效模型。"""
+    allowed = {preset["id"]: [item["id"] for item in preset["models"]] for preset in presets}
+    connected = set(connected)
+    if api_key.strip():
+        connected.add(provider)
+    for target, ids in disabled.items():
+        if target not in connected:
+            raise HTTPException(status_code=400, detail=f"供应商 {target} 未连接")
+        unknown = next((item for item in ids if item not in allowed.get(target, [])), "")
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"模型不存在：{unknown}")
+    target_model = model.strip() or next(iter(allowed.get(provider, [])), "")
+    if target_model and target_model in disabled.get(provider, []):
+        raise HTTPException(status_code=400, detail="请先切换模型，再禁用当前模型")
+
+
 @router.get("/settings")
 def get_settings(request: Request) -> dict[str, Any]:
     """读取当前模型设置与供应商预设。"""
@@ -112,6 +138,13 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
     if not hasattr(agent, "apply_llm"):
         raise HTTPException(status_code=400, detail="当前进程不支持热切换模型")
     provided_key = (body.api_key or "").strip()
+    if body.disabled_models is not None:
+        catalog = getattr(request.app.state, "model_catalog", None)
+        connected = set(getattr(agent, "connected_providers", lambda: [])())
+        presets = [_preset_view(preset, catalog, connected) for preset in PRESETS]
+        _validate_disabled(
+            body.disabled_models, presets, connected, body.provider, body.model, provided_key
+        )
     applied = True
     try:
         # 未重填 Key 时由 agent 复用环境里的已保存 Key，保证换供应商/模型也能热切换。
@@ -134,6 +167,7 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
         model=model,
         base_url=body.base_url,
         reasoning_effort=body.reasoning_effort,
+        disabled_models=body.disabled_models,
         onboarded=body.onboarded,
     )
     return _view(request)

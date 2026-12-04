@@ -12,6 +12,7 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
   const [model, setModel] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
+  const [disabledModels, setDisabledModels] = useState<Record<string, string[]>>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -23,6 +24,7 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
         setProvider(current.provider || 'zhipu')
         setModel(current.model)
         setBaseUrl(current.base_url)
+        setDisabledModels(current.disabled_models ?? {})
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : '无法读取模型设置'))
   }, [])
@@ -39,6 +41,15 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
     }
   }
 
+  function toggleModel(id: string, enabled: boolean) {
+    setDisabledModels((current) => {
+      const ids = new Set(current[provider] ?? [])
+      if (enabled) ids.delete(id)
+      else ids.add(id)
+      return { ...current, [provider]: [...ids] }
+    })
+  }
+
   async function save() {
     setBusy(true)
     setError('')
@@ -51,9 +62,11 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
         provider,
         model,
         base_url: baseUrl,
+        disabled_models: disabledModels,
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       })
       setView(updated)
+      setDisabledModels(updated.disabled_models ?? {})
       setApiKey('')
       setNotice('模型已保存并立即生效')
       onSaved?.(updated)
@@ -84,7 +97,7 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
     setBusy(true)
     try {
       await desktopInvoke('clear_llm_key', { provider })
-      setView(await clearLlmKey())
+      setView(await clearLlmKey(provider))
       setNotice('已清除系统凭据库中的 Key')
     } catch (err) {
       setError(err instanceof Error ? err.message : '清除失败')
@@ -127,6 +140,28 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
           ))}
         </datalist>
       </label>
+      {(activePreset?.models.length ?? 0) > 0 && (
+        <fieldset className="space-y-1">
+          <legend className="text-muted-foreground">启用的模型</legend>
+          {activePreset?.models.map((item) => {
+            const current = provider === view?.provider && item.id === view.model
+            return (
+              <label key={item.id} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={!(disabledModels[provider] ?? []).includes(item.id)}
+                  disabled={current}
+                  onChange={(event) => toggleModel(item.id, event.target.checked)}
+                />
+                <span>{item.name}</span>
+                {current && (
+                  <span className="text-xs text-muted-foreground">（当前模型，先切换再禁用）</span>
+                )}
+              </label>
+            )
+          })}
+        </fieldset>
+      )}
       <label className="block space-y-1">
         <span>Base URL{provider === 'custom' ? '（必填，OpenAI 兼容）' : '（可覆盖）'}</span>
         <input

@@ -74,7 +74,8 @@ Windows 安装包和 Tauri 便携 ZIP 都复用 `dist/client/cellspatio`：
 - 日志超过 5 MiB 时轮换为 `desktop.log.1`。
 - 本地令牌只存在于 Rust 内存和注入脚本中，不写入磁盘、日志或 URL。
 - 知识库访问令牌在 Windows 凭据管理器，不随便携目录复制；换机后需要重新输入。
-- 模型配置在 `<data>/llm.json`（供应商、模型、BaseURL、推理强度、是否完成引导）；
+- 模型配置在 `<data>/llm.json`（供应商、模型、BaseURL、推理强度、按供应商的禁用模型
+  清单、是否完成引导）；
   API Key 按供应商存 Windows 凭据管理器 `CellSpatioLLM/<provider>`，清单记在
   `CellSpatioLLM/providers`，由 Rust 以 JSON Map 注入 `CELLSPATIO_LLM_KEYS`，不写盘、
   不进日志。旧版 `CellSpatioLLM/api-key` 启动时归入 llm.json 当前供应商，并继续注入

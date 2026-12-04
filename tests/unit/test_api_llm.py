@@ -179,6 +179,80 @@ def test_llm_reasoning_effort_round_trips(tmp_path: Path, monkeypatch) -> None:
     assert saved.reasoning_effort == "high"
 
 
+def test_llm_disabled_models_round_trip(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api_key": "sk-test",
+            "disabled_models": {"openai": ["gpt-4o-mini"]},
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["disabled_models"] == {"openai": ["gpt-4o-mini"]}
+    saved = LlmSettingsStore(tmp_path / "llm.json").get()
+    assert saved.disabled_models == {"openai": ["gpt-4o-mini"]}
+
+
+def test_llm_rejects_disabled_models_for_unconnected_provider(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api_key": "sk-test",
+            "disabled_models": {"deepseek": ["deepseek-chat"]},
+        },
+    )
+
+    assert response.status_code == 400
+    assert "未连接" in response.json()["detail"]
+
+
+def test_llm_rejects_unknown_disabled_model(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api_key": "sk-test",
+            "disabled_models": {"openai": ["not-a-model"]},
+        },
+    )
+
+    assert response.status_code == 400
+    assert "模型不存在" in response.json()["detail"]
+
+
+def test_llm_rejects_disabling_current_model(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api_key": "sk-test",
+            "disabled_models": {"openai": ["gpt-4o"]},
+        },
+    )
+
+    assert response.status_code == 400
+    assert "先切换" in response.json()["detail"]
+
+
 def test_llm_test_reports_failure_without_raising(tmp_path: Path, monkeypatch) -> None:
     client, _ = _client(tmp_path, monkeypatch)
 

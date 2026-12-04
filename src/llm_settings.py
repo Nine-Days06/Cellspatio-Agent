@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -186,6 +186,20 @@ def injected_provider_keys() -> dict[str, str]:
     }
 
 
+def clean_disabled_models(payload: Any) -> dict[str, list[str]]:
+    """过滤禁用清单的脏值：只留非空字符串、去重并丢掉空供应商。"""
+    if not isinstance(payload, dict):
+        return {}
+    cleaned: dict[str, list[str]] = {}
+    for provider, ids in payload.items():
+        if not isinstance(ids, list):
+            continue
+        models = list(dict.fromkeys(str(model).strip() for model in ids if str(model).strip()))
+        if models:
+            cleaned[str(provider).strip()] = models
+    return {provider: models for provider, models in cleaned.items() if provider}
+
+
 def build_llm_client(provider: str, model: str, base_url: str, api_key: str) -> tuple[Any, str]:
     """按预设构造 LLM 客户端；缺密钥或自定义缺地址时抛 ValueError。"""
     preset = find_preset(provider) or {"client": "openai", "base_url": "", "models": []}
@@ -217,6 +231,7 @@ class LlmSettings:
     model: str = ""
     base_url: str = ""
     reasoning_effort: str = ""
+    disabled_models: dict[str, list[str]] = field(default_factory=dict)
     onboarded: bool = False
 
 
@@ -243,6 +258,7 @@ class LlmSettingsStore:
             model=str(payload.get("model") or ""),
             base_url=str(payload.get("base_url") or ""),
             reasoning_effort=str(payload.get("reasoning_effort") or ""),
+            disabled_models=clean_disabled_models(payload.get("disabled_models")),
             onboarded=bool(payload.get("onboarded")),
         )
 
@@ -258,6 +274,7 @@ class LlmSettingsStore:
         model: str | None = None,
         base_url: str | None = None,
         reasoning_effort: str | None = None,
+        disabled_models: dict[str, list[str]] | None = None,
         onboarded: bool | None = None,
     ) -> LlmSettings:
         """更新并落盘设置；只写非密钥字段。"""
@@ -270,6 +287,8 @@ class LlmSettingsStore:
                 self._settings.base_url = base_url.strip()
             if reasoning_effort is not None:
                 self._settings.reasoning_effort = reasoning_effort.strip()
+            if disabled_models is not None:
+                self._settings.disabled_models = clean_disabled_models(disabled_models)
             if onboarded is not None:
                 self._settings.onboarded = onboarded
             self._write()
@@ -284,6 +303,7 @@ class LlmSettingsStore:
             "model": self._settings.model,
             "base_url": self._settings.base_url,
             "reasoning_effort": self._settings.reasoning_effort,
+            "disabled_models": self._settings.disabled_models,
             "onboarded": self._settings.onboarded,
         }
         temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
