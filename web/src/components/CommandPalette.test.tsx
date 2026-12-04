@@ -29,6 +29,17 @@ function openPalette(): HTMLElement {
 }
 
 describe('CommandPalette', () => {
+  it('即时呈现，不带入场动画类', () => {
+    listSessionsMock.mockResolvedValue({ sessions: [] })
+    listProjectsMock.mockResolvedValue({ projects: [] })
+    openPalette()
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.className).toContain('duration-0')
+    expect(dialog.className).not.toContain('animate-in')
+    const overlay = document.querySelector('[data-slot="dialog-overlay"]')
+    expect(overlay?.className).not.toContain('transition-opacity')
+  })
+
   it('Ctrl+K 打开并跳转页面', async () => {
     listSessionsMock.mockResolvedValue({ sessions: [] })
     listProjectsMock.mockResolvedValue({ projects: [] })

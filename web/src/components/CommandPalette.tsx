@@ -129,7 +129,7 @@ export function CommandPalette() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-w-lg gap-0 overflow-hidden p-0" showCloseButton={false}>
+      <DialogContent motion="instant" className="max-w-lg gap-0 overflow-hidden p-0" showCloseButton={false}>
         <DialogTitle className="sr-only">命令面板</DialogTitle>
         <div className="flex items-center gap-2 border-b border-border px-3">
           <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
