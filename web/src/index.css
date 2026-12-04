@@ -128,7 +128,6 @@ body {
 }
 @keyframes session-bar-in { from { scale: 1 0; } }
 .record-scroll { scrollbar-gutter: stable; overscroll-behavior: contain; }
-.workspace-start { animation: motion-fade-in var(--motion-page) var(--motion-ease-enter) backwards; }
 .starter-row { padding-inline: 0.5rem; }
 .composer { background: var(--background); padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
 .composer-shell { box-shadow: none; }
