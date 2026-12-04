@@ -114,9 +114,8 @@ export default function App() {
         : route === '/settings'
           ? 'settings'
           : undefined
-  // 以路径为 key：只播进入动画，不做退出动画，避免延迟真实导航。
   const content = (
-    <div key={route} className="motion-page flex min-h-0 min-w-0 flex-1 flex-col">
+    <div key={route} className="flex min-h-0 min-w-0 flex-1 flex-col">
       {page}
     </div>
   )
@@ -127,7 +126,7 @@ export default function App() {
           {content}
         </AppShell>
       ) : (
-        <div key={route} className="motion-page">{page}</div>
+        <div key={route}>{page}</div>
       )}
       <CommandPalette />
       <GlobalCommands />
