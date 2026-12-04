@@ -32,8 +32,8 @@ export function AppTitleBar({
     >
       <button
         type="button"
-        aria-label="返回主页"
-        onClick={() => navigate('/')}
+        aria-label={desktop ? '返回工作台' : '返回主页'}
+        onClick={() => navigate(desktop ? '/workspace' : '/')}
         className="flex items-center gap-2 rounded-sm px-1.5 py-1 text-[13px] font-semibold hover:bg-muted"
       >
         <span aria-hidden="true" className="grid size-4 place-items-center rounded-[3px] bg-primary">
@@ -134,14 +134,23 @@ export function AppRail({ active }: { active?: RailSection }) {
           <Icon className="size-4" aria-hidden="true" />
         </button>
       ))}
-      <button
-        type="button"
-        aria-label="项目与会话"
-        onClick={() => window.dispatchEvent(new CustomEvent('cellspatio:focus-projects'))}
-        className="hidden size-9 place-items-center rounded-[5px] text-muted-foreground hover:bg-muted hover:text-foreground md:grid min-[1360px]:hidden"
-      >
-        <FolderTree className="size-4" aria-hidden="true" />
-      </button>
+      {active === 'workspace' && (
+        <button
+          type="button"
+          aria-label="项目与会话"
+          onClick={() => {
+            // 窄屏没有内联项目栏，按钮只负责打开抽屉。
+            if (window.matchMedia?.('(max-width: 767px)').matches) {
+              window.dispatchEvent(new CustomEvent('cellspatio:focus-projects'))
+            } else {
+              window.dispatchEvent(new CustomEvent('cellspatio:toggle-panel', { detail: 'projects' }))
+            }
+          }}
+          className="hidden size-9 place-items-center rounded-[5px] text-muted-foreground hover:bg-muted hover:text-foreground md:grid"
+        >
+          <FolderTree className="size-4" aria-hidden="true" />
+        </button>
+      )}
     </nav>
   )
 }

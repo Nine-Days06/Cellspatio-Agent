@@ -23,6 +23,7 @@ import { useRememberScroll, useRouteState } from '@/lib/routeState'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
+import { isDesktop } from '@/lib/host'
 import type { KnowledgeDocument } from '@/lib/types'
 
 const bytesText = (value: number) => {
@@ -147,9 +148,11 @@ export function KnowledgePage() {
           <Button variant="outline" onClick={() => navigate('/workspace')}>
             <ArrowLeft className="mr-2 h-4 w-4" /> 返回工作区
           </Button>
-          <Button variant="outline" onClick={() => navigate('/')}>
-            主页
-          </Button>
+          {!isDesktop() && (
+            <Button variant="outline" onClick={() => navigate('/')}>
+              主页
+            </Button>
+          )}
         </div>
       </header>
 

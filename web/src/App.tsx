@@ -25,7 +25,7 @@ export default function App() {
   useEffect(() => {
     if (!ready || resumeChecked.current) return
     resumeChecked.current = true
-    // 桌面端直接续上一次会话；会话已删除/归档时留在首页。
+    // 桌面端直接续上一次会话；会话已删除/归档时留在工作台。
     const saved = readLastSession()
     if (!window.__TAURI__ || window.location.pathname !== '/' || !saved) {
       setResuming(false)
@@ -94,20 +94,23 @@ export default function App() {
       </div>
     )
   }
+  const desktop = isDesktop()
   const page =
-    route === '/login' && !isDesktop()
+    route === '/login' && !desktop
       ? <LoginPage />
-      : route === '/workspace'
+      : route === '/workspace' || (route === '/' && desktop)
         ? <ChatPage />
         : route === '/knowledge'
           ? <KnowledgePage />
           : route === '/settings'
             ? <SettingsPage />
-            : <HomePage />
+            : desktop
+              ? <ChatPage />
+              : <HomePage />
   // 所有主路由共用常驻外壳：外壳在页面 key 之外，切页时不重建。
   const useShell = route === '/' || route === '/workspace' || route === '/knowledge' || route === '/settings'
   const shellActive: RailSection | undefined =
-    route === '/workspace'
+    route === '/workspace' || (route === '/' && desktop)
       ? 'workspace'
       : route === '/knowledge'
         ? 'knowledge'
@@ -122,7 +125,7 @@ export default function App() {
   return (
     <>
       {useShell ? (
-        <AppShell active={shellActive} showFooter={route !== '/workspace'}>
+        <AppShell active={shellActive} showFooter={route !== '/workspace' && !(route === '/' && desktop)}>
           {content}
         </AppShell>
       ) : (

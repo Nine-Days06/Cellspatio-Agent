@@ -98,4 +98,13 @@ describe('App 页面容器', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/workspace'))
     expect(screen.getByText('chat-page')).toBeInTheDocument()
   })
+
+  it('桌面端根路径直接进入工作台，不渲染主页', async () => {
+    window.__TAURI__ = { core: { invoke: vi.fn().mockResolvedValue(null) } }
+    window.history.pushState({}, '', '/')
+    render(<App />)
+
+    await waitFor(() => expect(screen.getByText('chat-page')).toBeInTheDocument())
+    expect(screen.queryByText(/继续你的分析/)).toBeNull()
+  })
 })

@@ -111,6 +111,14 @@ beforeEach(() => {
 })
 
 describe('Sidebar', () => {
+  it('收起时保留节点并把宽度压到 0，便于过渡动画', () => {
+    renderSidebar({ collapsed: true })
+    const pane = document.getElementById('pane-projects')
+    expect(pane).not.toBeNull()
+    expect(pane).toHaveAttribute('data-collapsed', 'true')
+    expect(pane).toHaveStyle({ width: '0px' })
+  })
+
   it('搜索只筛选本地会话，清空后保留原选中与全部列表', () => {
     const { onSelected } = renderSidebar()
     const search = screen.getByRole('searchbox', { name: '搜索会话' })

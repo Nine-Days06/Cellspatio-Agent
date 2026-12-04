@@ -8,14 +8,14 @@
 
 | 路径 | 职责 |
 |---|---|
-| `web/src/App.tsx` | 路由容器：`/`、`/workspace`、`/knowledge`、`/settings` 共用常驻 `AppShell`（在页面 key 之外，切页不重建）；`/login` 无壳 |
-| `web/src/pages/HomePage.tsx` | 启动器式首页：hosted 为登录 / 试用 / 进入工作区；桌面为「开始使用」+「本地知识库」+「设置」+ 最近项目/会话，未配置模型时提示 |
+| `web/src/App.tsx` | 路由容器：`/`、`/workspace`、`/knowledge`、`/settings` 共用常驻 `AppShell`（在页面 key 之外，切页不重建）；桌面根路径直接渲染工作台，hosted 根路径渲染首页；`/login` 无壳 |
+| `web/src/pages/HomePage.tsx` | hosted 启动页：登录 / 试用 / 进入工作区；桌面端不再使用 |
 | `web/src/pages/SettingsPage.tsx` | 统一设置：主题、数据目录与运行时、模型、知识连接；hosted 隐藏仅桌面项 |
-| `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；可跳过 |
+| `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；由工作台挂载，可跳过 |
 | `web/src/components/LlmSettingsForm.tsx` | 供应商预设 + 模型 + BaseURL + API Key，测试连接与清除 Key；桌面 Key 走凭据管理器 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
-| `web/src/pages/ChatPage.tsx` | 工作台：项目树 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；桌面优先恢复上次会话 |
-| `web/src/components/AppChrome.tsx` | 共享外壳：`AppShell`（标题栏 + 导航 + 内容槽 + 可选页脚）/ `AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail`（窄屏底部横栏、`md+` 左侧竖栏）/ `StatusBar` / `AppFooter` |
+| `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话 |
+| `web/src/components/AppChrome.tsx` | 共享外壳：`AppShell`（标题栏 + 导航 + 内容槽 + 可选页脚）/ `AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail`（窄屏底部横栏、`md+` 左侧竖栏）/ `StatusBar` / `AppFooter`；工作台栏的项目按钮切换项目栏显隐 |
 | `web/src/lib/routeState.ts` | 会话级路由状态：内存版滚动位置与局部 UI 状态（`useRouteState`/`useRememberScroll`），整页刷新即清空 |
 | `web/src/lib/queries.ts` | TanStack Query 查询层：sessions/projects/messages/sidebar/stages/knowledge 的 key 与 hooks，只读列表 staleTime 30s |
 | `web/src/lib/commands.ts` | 单一命令注册表：菜单、命令面板、全局快捷键都从这里取动作 |

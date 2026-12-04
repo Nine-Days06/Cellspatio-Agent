@@ -55,6 +55,7 @@ export interface SidebarProps {
   onDeleted: (sessionId: string) => void
   onArchived?: (sessionId: string) => void
   onChanged?: () => void
+  collapsed?: boolean
   style?: CSSProperties
 }
 
@@ -96,6 +97,7 @@ export function Sidebar({
   onDeleted,
   onArchived,
   onChanged,
+  collapsed = false,
   style,
 }: SidebarProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -168,7 +170,7 @@ export function Sidebar({
 
   useEffect(() => {
     const focusProjects = () => {
-      if (window.matchMedia('(max-width: 1359px)').matches) setMobileOpen(true)
+      if (window.matchMedia('(max-width: 767px)').matches) setMobileOpen(true)
     }
     window.addEventListener('cellspatio:focus-projects', focusProjects)
     return () => window.removeEventListener('cellspatio:focus-projects', focusProjects)
@@ -1114,8 +1116,14 @@ export function Sidebar({
       <aside
         id="pane-projects"
         tabIndex={-1}
-        style={style}
-        className="workspace-sidebar hidden w-[17rem] shrink-0 flex-col border-r border-border outline-none min-[1360px]:flex"
+        data-collapsed={collapsed}
+        aria-hidden={collapsed || undefined}
+        {...(collapsed ? { inert: '' } : {})}
+        style={collapsed ? { width: 0 } : style}
+        className={cn(
+          'workspace-sidebar motion-panel hidden w-[17rem] shrink-0 flex-col border-r border-border outline-none md:flex',
+          collapsed && 'border-transparent',
+        )}
       >
         {navigation}
       </aside>

@@ -145,6 +145,15 @@ body {
 .motion-collapse { display: grid; transition: grid-template-rows var(--motion-fast) var(--motion-ease); }
 .motion-collapse-panel { display: grid; transition: grid-template-rows var(--motion-fast) var(--motion-ease); }
 .motion-collapse > *, .motion-collapse-panel > * { min-height: 0; overflow: hidden; }
+/* 侧栏收起/展开：宽度过渡让内容跟着回流，160ms 只用于这种低频面板开关。 */
+.motion-panel {
+  overflow: hidden;
+  transition:
+    width var(--motion-enter) var(--motion-ease),
+    opacity var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease);
+}
+.motion-panel[data-collapsed='true'] { opacity: 0; }
 .motion-press {
   transition:
     color var(--motion-fast) var(--motion-ease),
@@ -318,6 +327,7 @@ html.theme-transition body {
   /* 折叠、按压、悬浮层的位移/缩放瞬时完成，颜色与透明度过渡保留。 */
   .motion-collapse,
   .motion-collapse-panel,
+  .motion-panel,
   .transition-transform,
   :is(.evidence-sources, .evidence-source, .evidence-item, .workspace-sidebar details) > summary::after { transition: none !important; }
   .motion-press { transition-property: color, background-color, border-color, opacity !important; }
