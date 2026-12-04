@@ -5,7 +5,10 @@ import { Button } from '@/components/ui/button'
 describe('Button', () => {
   it('渲染默认变体文案', () => {
     render(<Button>发送</Button>)
-    expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: '发送' })
+    expect(button).toBeInTheDocument()
+    expect(button.className).toContain('motion-press')
+    expect(button.className).not.toContain('translate-y-px')
   })
 
   it('点击回调可触发', () => {

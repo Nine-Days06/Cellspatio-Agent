@@ -154,7 +154,6 @@ body {
     background-color var(--motion-fast) var(--motion-ease),
     border-color var(--motion-fast) var(--motion-ease),
     opacity var(--motion-fast) var(--motion-ease),
-    translate var(--motion-fast) var(--motion-ease),
     scale var(--motion-fast) var(--motion-ease);
 }
 
