@@ -18,6 +18,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "智谱 GLM",
         "client": "zhipuai",
         "base_url": "",
+        "effort_param": "thinking",
         "models": ["glm-4-flash", "glm-4-plus", "glm-4-air", "glm-4.6"],
     },
     {
@@ -32,6 +33,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "OpenAI",
         "client": "openai",
         "base_url": "https://api.openai.com/v1",
+        "effort_param": "reasoning_effort",
         "models": ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini"],
     },
     {
@@ -156,6 +158,7 @@ class LlmSettings:
     provider: str = ""
     model: str = ""
     base_url: str = ""
+    reasoning_effort: str = ""
     onboarded: bool = False
 
 
@@ -181,6 +184,7 @@ class LlmSettingsStore:
             provider=str(payload.get("provider") or ""),
             model=str(payload.get("model") or ""),
             base_url=str(payload.get("base_url") or ""),
+            reasoning_effort=str(payload.get("reasoning_effort") or ""),
             onboarded=bool(payload.get("onboarded")),
         )
 
@@ -195,6 +199,7 @@ class LlmSettingsStore:
         provider: str | None = None,
         model: str | None = None,
         base_url: str | None = None,
+        reasoning_effort: str | None = None,
         onboarded: bool | None = None,
     ) -> LlmSettings:
         """更新并落盘设置；只写非密钥字段。"""
@@ -205,6 +210,8 @@ class LlmSettingsStore:
                 self._settings.model = model.strip()
             if base_url is not None:
                 self._settings.base_url = base_url.strip()
+            if reasoning_effort is not None:
+                self._settings.reasoning_effort = reasoning_effort.strip()
             if onboarded is not None:
                 self._settings.onboarded = onboarded
             self._write()
@@ -218,6 +225,7 @@ class LlmSettingsStore:
             "provider": self._settings.provider,
             "model": self._settings.model,
             "base_url": self._settings.base_url,
+            "reasoning_effort": self._settings.reasoning_effort,
             "onboarded": self._settings.onboarded,
         }
         temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

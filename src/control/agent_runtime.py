@@ -176,11 +176,31 @@ class _KnowledgeTrace:
 class AgentRuntime:
     """LLM tool loop; workflow_manager provides *_for_agent execution face."""
 
-    def __init__(self, llm_client, model: str, workflow_manager, router: ModalRouter | None = None):
+    def __init__(
+        self,
+        llm_client,
+        model: str,
+        workflow_manager,
+        router: ModalRouter | None = None,
+        reasoning_effort: str = "",
+        effort_style: str = "",
+    ):
         self.llm_client = llm_client
         self.model = model
         self.workflow_manager = workflow_manager
         self.router = router  # 分类/最佳实践提示注入
+        self.reasoning_effort = reasoning_effort
+        self.effort_style = effort_style
+
+    def _effort_kwargs(self) -> dict[str, Any]:
+        """推理强度参数：空值不传；智谱映射 thinking 开关，OpenAI 兼容透传档位。"""
+        if not self.reasoning_effort:
+            return {}
+        if self.effort_style == "thinking":
+            return {"thinking": {"type": "enabled"}}
+        if self.effort_style == "reasoning_effort":
+            return {"reasoning_effort": self.reasoning_effort}
+        return {}
 
     def execute(
         self,
@@ -235,6 +255,7 @@ class AgentRuntime:
                         tools=schemas,
                         temperature=0,
                         tool_choice="none" if force_answer else "auto",
+                        **self._effort_kwargs(),
                     )
                     message = response.choices[0].message
                     tool_calls = getattr(message, "tool_calls", None)
@@ -589,6 +610,7 @@ class AgentRuntime:
                     {"role": "user", "content": CITATION_RETRY_NOTE},
                 ],
                 temperature=0,
+                **self._effort_kwargs(),
             )
             return response.choices[0].message.content or ""
         except (
@@ -631,6 +653,7 @@ class AgentRuntime:
             temperature=0,
             tool_choice=tool_choice,
             stream=True,
+            **self._effort_kwargs(),
         )
         content_parts: list[str] = []
         slots: dict[int, dict[str, Any]] = {}

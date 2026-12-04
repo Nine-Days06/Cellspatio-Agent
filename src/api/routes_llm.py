@@ -21,6 +21,7 @@ class SettingsBody(BaseModel):
     model: str = ""
     base_url: str = ""
     api_key: str | None = None
+    reasoning_effort: str | None = None
     onboarded: bool | None = None
 
 
@@ -57,6 +58,7 @@ def _view(request: Request) -> dict[str, Any]:
         "provider": settings.provider,
         "model": settings.model,
         "base_url": settings.base_url,
+        "reasoning_effort": settings.reasoning_effort,
         "onboarded": settings.onboarded,
         "configured": bool(getattr(agent, "llm_configured", False)),
         "presets": PRESETS,
@@ -80,7 +82,13 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
     applied = True
     try:
         # 未重填 Key 时由 agent 复用环境里的已保存 Key，保证换供应商/模型也能热切换。
-        agent.apply_llm(body.provider, body.model, body.base_url, provided_key)
+        agent.apply_llm(
+            body.provider,
+            body.model,
+            body.base_url,
+            provided_key,
+            reasoning_effort=body.reasoning_effort,
+        )
     except ValueError as exc:
         # 没填新 Key 且环境里也没有时，仍保存选择并标记未配置；界面会提示补 Key。
         if provided_key:
@@ -92,6 +100,7 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
         provider=body.provider,
         model=model,
         base_url=body.base_url,
+        reasoning_effort=body.reasoning_effort,
         onboarded=body.onboarded,
     )
     return _view(request)

@@ -9,6 +9,7 @@ from src.analysis.r_executor import RExecutor
 from src.analysis.visualization import Visualizer
 from src.config import (
     BASE_DIR,
+    LLM_PROVIDER,
     data_root,
     env_flag,
     get_current_llm,
@@ -38,7 +39,7 @@ from src.knowledge.lightrag_client import LightRAGClient
 from src.knowledge.llm_factory import build_embedding_func, build_llm_func
 from src.knowledge.local_library import LocalKnowledgeLibrary, default_library_path
 from src.knowledge.settings import KnowledgeSettingsStore
-from src.llm_settings import LlmSettingsStore, build_llm_client
+from src.llm_settings import LlmSettingsStore, build_llm_client, find_preset
 from src.skills.loader import SkillLoader
 from src.skills.registry import SkillRegistry
 from src.ui.analysis_roots import AnalysisRoots
@@ -62,6 +63,12 @@ class CellSpatioAgent:
         self.llm_client = llm_client
         self.llm_model = llm_model
         self.llm_configured = llm_configured
+        # 推理强度是全局默认：持久化在 llm.json，按供应商预设决定参数样式。
+        settings = self.llm_settings_store.get()
+        self.llm_reasoning_effort = settings.reasoning_effort
+        self.llm_effort_style = (find_preset(settings.provider or LLM_PROVIDER) or {}).get(
+            "effort_param", ""
+        )
 
         # 初始化各个组件
         self.intent_parser = IntentParser(llm_client=llm_client, model=llm_model)
@@ -231,6 +238,8 @@ class CellSpatioAgent:
             model=self.llm_model,
             workflow_manager=self.workflow_manager,
             router=self.modal_router,
+            reasoning_effort=self.llm_reasoning_effort,
+            effort_style=self.llm_effort_style,
         )
 
         logger.info("CellSpatioAgent initialized")
@@ -254,7 +263,14 @@ class CellSpatioAgent:
             logger.warning("LLM client init failed, fallback to keyword/template: %s", e)
             return None, "gpt-4o-mini", False
 
-    def apply_llm(self, provider: str, model: str, base_url: str = "", api_key: str = "") -> None:
+    def apply_llm(
+        self,
+        provider: str,
+        model: str,
+        base_url: str = "",
+        api_key: str = "",
+        reasoning_effort: str | None = None,
+    ) -> None:
         """热切换模型：重建客户端并同步所有持有客户端的组件。"""
         key = api_key or self.llm_api_key
         client, resolved = build_llm_client(provider, model, base_url, key)
@@ -262,6 +278,9 @@ class CellSpatioAgent:
         self.llm_client = client
         self.llm_model = resolved
         self.llm_configured = True
+        if reasoning_effort is not None:
+            self.llm_reasoning_effort = reasoning_effort.strip()
+        self.llm_effort_style = (find_preset(provider) or {}).get("effort_param", "")
         for component in (
             self.intent_parser,
             self.r_script_generator,
@@ -273,6 +292,8 @@ class CellSpatioAgent:
                 component.llm_client = client
             if hasattr(component, "model"):
                 component.model = resolved
+        self.agent_runtime.reasoning_effort = getattr(self, "llm_reasoning_effort", "")
+        self.agent_runtime.effort_style = self.llm_effort_style
         logger.info("LLM switched to %s/%s", provider, resolved)
 
     def clear_llm_key(self) -> None:

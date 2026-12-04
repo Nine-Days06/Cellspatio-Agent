@@ -82,11 +82,14 @@ class EventSink:
         return not (self.abort_on and event.get("type") == self.abort_on)
 
 
-def _runtime(llm, wm=None):
+def _runtime(llm, wm=None, **runtime_kwargs):
     from src.control.agent_runtime import AgentRuntime
 
     wm = wm or FakeWM({})
-    return AgentRuntime(llm_client=llm, model="fake-model", workflow_manager=wm), wm
+    return (
+        AgentRuntime(llm_client=llm, model="fake-model", workflow_manager=wm, **runtime_kwargs),
+        wm,
+    )
 
 
 class ScriptedLLM:
@@ -1045,3 +1048,34 @@ def test_abort_on_reasoning_delta_stops_before_content():
 
     assert result["status"] == "aborted"
     assert [e.get("text") for e in sink.events] == ["想"]
+
+
+def test_reasoning_effort_passed_for_openai_style():
+    """OpenAI 兼容供应商透传档位，流式与非流式一致。"""
+    llm = ScriptedLLM([_text_response("ok")])
+    runtime, _ = _runtime(llm, reasoning_effort="high", effort_style="reasoning_effort")
+
+    runtime.execute("hi")
+
+    assert llm.calls[0]["reasoning_effort"] == "high"
+
+
+def test_reasoning_effort_maps_to_thinking_for_zhipu():
+    """智谱只接受 thinking 开关，不发送 reasoning_effort。"""
+    llm = FakeStreamLLM([[_text_chunk("ok")]])
+    runtime, _ = _runtime(llm, reasoning_effort="medium", effort_style="thinking")
+
+    runtime.execute("hi", on_event=EventSink())
+
+    assert llm.calls[0]["thinking"] == {"type": "enabled"}
+    assert "reasoning_effort" not in llm.calls[0]
+
+
+def test_blank_reasoning_effort_sends_no_extra_kwarg():
+    """未选择强度时不传参数，避免非推理模型 400。"""
+    llm = ScriptedLLM([_text_response("ok")])
+    runtime, _ = _runtime(llm, reasoning_effort="", effort_style="reasoning_effort")
+
+    runtime.execute("hi")
+
+    assert "reasoning_effort" not in llm.calls[0]

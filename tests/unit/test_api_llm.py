@@ -23,14 +23,24 @@ def _client(tmp_path: Path, monkeypatch) -> tuple[TestClient, SimpleNamespace]:
     agent.llm_settings_store = LlmSettingsStore(tmp_path / "llm.json")
     agent.llm_configured = False
     switched: list[tuple[str, str]] = []
+    efforts: list[str | None] = []
 
-    def apply_llm(provider: str, model: str, base_url: str = "", api_key: str = "") -> None:
+    def apply_llm(
+        provider: str,
+        model: str,
+        base_url: str = "",
+        api_key: str = "",
+        reasoning_effort: str | None = None,
+    ) -> None:
         switched.append((provider, model))
+        efforts.append(reasoning_effort)
         agent.llm_model = model or "resolved"
         agent.llm_configured = True
 
     agent.apply_llm = apply_llm
-    return TestClient(create_app(agent)), SimpleNamespace(agent=agent, switched=switched)
+    return TestClient(create_app(agent)), SimpleNamespace(
+        agent=agent, switched=switched, efforts=efforts
+    )
 
 
 def test_llm_settings_expose_presets(tmp_path: Path, monkeypatch) -> None:
@@ -61,6 +71,22 @@ def test_llm_settings_save_switches_and_persists(tmp_path: Path, monkeypatch) ->
     saved = LlmSettingsStore(tmp_path / "llm.json").get()
     assert (saved.provider, saved.model) == ("deepseek", "deepseek-chat")
     assert "sk-test" not in (tmp_path / "llm.json").read_text(encoding="utf-8")
+
+
+def test_llm_reasoning_effort_round_trips(tmp_path: Path, monkeypatch) -> None:
+    client, ctx = _client(tmp_path, monkeypatch)
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={"provider": "openai", "model": "gpt-4o", "reasoning_effort": " high "},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["reasoning_effort"] == "high"
+    assert ctx.efforts == [" high "]
+    saved = LlmSettingsStore(tmp_path / "llm.json").get()
+    assert saved.reasoning_effort == "high"
 
 
 def test_llm_test_reports_failure_without_raising(tmp_path: Path, monkeypatch) -> None:
@@ -99,7 +125,13 @@ def test_llm_save_without_key_persists_selection_when_key_missing(
 ) -> None:
     client, ctx = _client(tmp_path, monkeypatch)
 
-    def fail(provider: str, model: str, base_url: str = "", api_key: str = "") -> None:
+    def fail(
+        provider: str,
+        model: str,
+        base_url: str = "",
+        api_key: str = "",
+        reasoning_effort: str | None = None,
+    ) -> None:
         raise ValueError("缺少 API Key")
 
     ctx.agent.apply_llm = fail
@@ -138,3 +170,28 @@ def test_apply_llm_reuses_in_memory_key(monkeypatch) -> None:
 
     assert captured == ["sk-memory"]
     assert agent.llm_configured is True
+
+
+def test_apply_llm_syncs_reasoning_effort_to_runtime(monkeypatch) -> None:
+    """保存强度后运行时立即使用；参数样式由供应商预设决定。"""
+    agent = CellSpatioAgent.__new__(CellSpatioAgent)
+    agent.llm_api_key = "sk"
+    for name in (
+        "intent_parser",
+        "r_script_generator",
+        "result_explainer",
+        "code_repairer",
+        "agent_runtime",
+    ):
+        setattr(agent, name, SimpleNamespace())
+
+    monkeypatch.setattr("src.main.build_llm_client", lambda *args: (object(), "resolved"))
+    agent.apply_llm("openai", "gpt-4o", reasoning_effort="high")
+
+    assert agent.agent_runtime.reasoning_effort == "high"
+    assert agent.agent_runtime.effort_style == "reasoning_effort"
+
+    agent.apply_llm("zhipu", "glm-4.6", reasoning_effort="medium")
+
+    assert agent.agent_runtime.reasoning_effort == "medium"
+    assert agent.agent_runtime.effort_style == "thinking"
