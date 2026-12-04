@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Database, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { AppFooter, WindowControls } from '@/components/AppChrome'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
@@ -14,21 +14,16 @@ import {
 import {
   clearKnowledgeLibrary,
   deleteKnowledgeDocument,
-  fetchKnowledgeLibrary,
   importKnowledgeDocument,
-  listProjects,
   retryKnowledgeDocument,
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
-import { isDesktop } from '@/lib/host'
+import { queryKeys, useKnowledgeLibrary, useProjects } from '@/lib/queries'
+import { useRememberScroll, useRouteState } from '@/lib/routeState'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
-import type {
-  KnowledgeDocument,
-  KnowledgeLibraryView,
-  Project,
-} from '@/lib/types'
+import type { KnowledgeDocument } from '@/lib/types'
 
 const bytesText = (value: number) => {
   if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`
@@ -37,13 +32,18 @@ const bytesText = (value: number) => {
 }
 
 export function KnowledgePage() {
-  const [library, setLibrary] = useState<KnowledgeLibraryView | null>(null)
-  const [projectOptions, setProjectOptions] = useState<Project[]>([])
+  const libraryQuery = useKnowledgeLibrary()
+  const projectsQuery = useProjects()
+  const library = libraryQuery.data ?? null
+  const projectOptions = projectsQuery.data?.projects ?? []
+  const loading = libraryQuery.isPending
+  const queryClient = useQueryClient()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
-  const [projectFilter, setProjectFilter] = useState('')
+  const [projectFilter, setProjectFilter] = useRouteState('/knowledge', 'projectFilter', '')
+  const scrollRef = useRememberScroll<HTMLElement>('/knowledge')
   const fileRef = useRef<HTMLInputElement>(null)
   const projects = Array.from(
     new Set([
@@ -56,20 +56,15 @@ export function KnowledgePage() {
   )
 
   useEffect(() => {
-    void refresh()
-  }, [])
+    const err = libraryQuery.error ?? projectsQuery.error
+    if (err) setError(err instanceof Error ? err.message : '无法读取本地知识库')
+  }, [libraryQuery.error, projectsQuery.error])
 
   async function refresh() {
-    try {
-      const [nextLibrary, nextProjects] = await Promise.all([
-        fetchKnowledgeLibrary(),
-        listProjects(),
-      ])
-      setLibrary(nextLibrary)
-      setProjectOptions(nextProjects.projects)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '无法读取本地知识库')
-    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeLibrary() }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects() }),
+    ])
   }
 
   async function importFiles(files: FileList | File[] | null) {
@@ -131,53 +126,18 @@ export function KnowledgePage() {
     onFiles: (files) => importFiles(files),
     rejectMessage: (file) => `不支持的文件类型：${file.name}`,
   })
-  const desktop = isDesktop()
-
   return (
     <div
-      className="relative flex min-h-dvh flex-col bg-background text-foreground"
+      className="relative flex min-h-0 flex-1 flex-col bg-background text-foreground"
       {...fileDrop.handlers}
     >
-    <header
-      data-tauri-drag-region="deep"
-      className="flex items-center justify-between border-b border-border px-6 py-3"
-    >
-      <span className="text-sm font-semibold">本地知识库</span>
-      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
-        <button
-          type="button"
-          aria-label="导航：工作台"
-          onClick={() => navigate('/workspace')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          工作台
-        </button>
-        <button
-          type="button"
-          aria-label="导航：主页"
-          onClick={() => navigate('/')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          主页
-        </button>
-        <button
-          type="button"
-          aria-label="导航：设置"
-          onClick={() => navigate('/settings')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          设置
-        </button>
-      </nav>
-      {desktop && <WindowControls />}
-    </header>
     <DropOverlay active={fileDrop.dragActive} />
     {fileDrop.message && (
       <div role="alert" className="border-b border-[color:var(--review)] bg-card px-6 py-1.5 text-xs">
         {fileDrop.message}
       </div>
     )}
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-6 py-8">
+    <main ref={scrollRef} className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 overflow-y-auto px-6 py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] text-muted-foreground">本地资料库</p>
@@ -199,15 +159,15 @@ export function KnowledgePage() {
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">文档</CardTitle></CardHeader>
-          <CardContent><p className="text-3xl font-semibold">{library?.stats.documents ?? 0}</p></CardContent>
+          <CardContent><p className="text-3xl font-semibold">{library ? library.stats.documents : '—'}</p></CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">可检索</CardTitle></CardHeader>
-          <CardContent><p className="text-3xl font-semibold">{library?.stats.ready ?? 0}</p></CardContent>
+          <CardContent><p className="text-3xl font-semibold">{library ? library.stats.ready : '—'}</p></CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">占用</CardTitle></CardHeader>
-          <CardContent><p className="text-3xl font-semibold">{bytesText(library?.stats.bytes ?? 0)}</p></CardContent>
+          <CardContent><p className="text-3xl font-semibold">{library ? bytesText(library.stats.bytes) : '—'}</p></CardContent>
         </Card>
       </div>
 
@@ -248,7 +208,7 @@ export function KnowledgePage() {
           </div>
         </CardHeader>
         <CardContent className="space-y-2">
-          {documents.length ? documents.map((document) => (
+          {loading ? <p className="py-8 text-center text-sm text-muted-foreground">正在读取…</p> : documents.length ? documents.map((document) => (
             <div key={document.doc_id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{document.title}</p>
@@ -291,7 +251,6 @@ export function KnowledgePage() {
         </DialogContent>
       </Dialog>
     </main>
-    <AppFooter />
     </div>
   )
 }

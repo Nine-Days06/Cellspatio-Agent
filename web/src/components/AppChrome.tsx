@@ -3,7 +3,7 @@
  * 只负责表现与导航；业务状态由各页面传入，避免外壳复制页面状态。
  */
 import { BookOpen, FolderTree, LayoutPanelLeft, Minus, Settings, Square, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { navigate } from '@/lib/navigation'
 import { clearError } from '@/lib/errorLog'
@@ -26,6 +26,7 @@ export function AppTitleBar({
   const desktop = isDesktop()
   return (
     <header
+      data-testid="app-titlebar"
       data-tauri-drag-region="deep"
       className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-card px-3 select-none"
     >
@@ -112,9 +113,12 @@ const railItems: {
   { id: 'settings', label: '设置', icon: Settings, path: '/settings' },
 ]
 
-export function AppRail({ active }: { active: RailSection }) {
+export function AppRail({ active }: { active?: RailSection }) {
   return (
-    <nav aria-label="主导航" className="hidden w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-card py-2 md:flex">
+    <nav
+      aria-label="主导航"
+      className="order-2 flex w-full shrink-0 flex-row items-center justify-center gap-1 border-t border-border bg-card py-1 md:order-none md:w-14 md:flex-col md:justify-start md:border-t-0 md:border-r md:py-2"
+    >
       {railItems.map(({ id, label, icon: Icon, path }) => (
         <button
           key={id}
@@ -134,7 +138,7 @@ export function AppRail({ active }: { active: RailSection }) {
         type="button"
         aria-label="项目与会话"
         onClick={() => window.dispatchEvent(new CustomEvent('cellspatio:focus-projects'))}
-        className="grid size-9 place-items-center rounded-[5px] text-muted-foreground hover:bg-muted hover:text-foreground min-[1360px]:hidden"
+        className="hidden size-9 place-items-center rounded-[5px] text-muted-foreground hover:bg-muted hover:text-foreground md:grid min-[1360px]:hidden"
       >
         <FolderTree className="size-4" aria-hidden="true" />
       </button>
@@ -237,5 +241,33 @@ export function AppFooter() {
       </span>
       <span>{APP_VERSION}</span>
     </footer>
+  )
+}
+
+/** 常驻应用外壳：标题栏 + 左侧导航 + 内容区 + 可选页脚。
+ *
+ * 由路由容器在页面 key 之外渲染，切页时外壳保持挂载，只替换内容区。
+ */
+export function AppShell({
+  active,
+  showFooter = true,
+  children,
+}: {
+  active?: RailSection
+  showFooter?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div
+      data-testid="app-shell"
+      className="flex h-dvh flex-col overflow-hidden bg-background text-foreground"
+    >
+      <AppTitleBar />
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <AppRail active={active} />
+        <div className="order-1 flex min-h-0 min-w-0 flex-1 flex-col md:order-none">{children}</div>
+      </div>
+      {showFooter && <AppFooter />}
+    </div>
   )
 }

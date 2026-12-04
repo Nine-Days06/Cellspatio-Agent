@@ -8,13 +8,16 @@
 
 | 路径 | 职责 |
 |---|---|
+| `web/src/App.tsx` | 路由容器：`/`、`/workspace`、`/knowledge`、`/settings` 共用常驻 `AppShell`（在页面 key 之外，切页不重建）；`/login` 无壳 |
 | `web/src/pages/HomePage.tsx` | 启动器式首页：hosted 为登录 / 试用 / 进入工作区；桌面为「开始使用」+「本地知识库」+「设置」+ 最近项目/会话，未配置模型时提示 |
 | `web/src/pages/SettingsPage.tsx` | 统一设置：主题、数据目录与运行时、模型、知识连接；hosted 隐藏仅桌面项 |
 | `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；可跳过 |
 | `web/src/components/LlmSettingsForm.tsx` | 供应商预设 + 模型 + BaseURL + API Key，测试连接与清除 Key；桌面 Key 走凭据管理器 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
-| `web/src/pages/ChatPage.tsx` | 工作台：标题栏 + 图标栏 + 项目树 + 记录流 + 状态栏；桌面优先恢复上次会话 |
-| `web/src/components/AppChrome.tsx` | 共享外壳：`AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail` / `StatusBar` / `AppFooter` |
+| `web/src/pages/ChatPage.tsx` | 工作台：项目树 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；桌面优先恢复上次会话 |
+| `web/src/components/AppChrome.tsx` | 共享外壳：`AppShell`（标题栏 + 导航 + 内容槽 + 可选页脚）/ `AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail`（窄屏底部横栏、`md+` 左侧竖栏）/ `StatusBar` / `AppFooter` |
+| `web/src/lib/routeState.ts` | 会话级路由状态：内存版滚动位置与局部 UI 状态（`useRouteState`/`useRememberScroll`），整页刷新即清空 |
+| `web/src/lib/queries.ts` | TanStack Query 查询层：sessions/projects/messages/sidebar/stages/knowledge 的 key 与 hooks，只读列表 staleTime 30s |
 | `web/src/lib/commands.ts` | 单一命令注册表：菜单、命令面板、全局快捷键都从这里取动作 |
 | `web/src/components/GlobalCommands.tsx` | 全局快捷键与 `cellspatio://menu` 菜单事件到命令注册表的桥接 |
 | `web/src/lib/paneLayout.ts` + `web/src/components/Splitter.tsx` | 三栏宽度夹取、持久化与拖动分隔条 |
@@ -54,6 +57,8 @@
   桌面单用户（`isDesktop()`）不显示到期横幅、工作区摘要与账户退出，但仍显示上传入口。
 - 桌面启动恢复只认 `cellspatio.lastSession`（仅 `window.__TAURI__` 存在时写入）；会话已删除或归档时回落到首个活动会话，不阻塞进入工作台。
 - 外壳只负责标题、导航与状态展示；页面状态（会话、运行态、证据）由页面传入，不在 `AppChrome` 里另行请求。
+- 主路由必须走 `AppShell`，页面只渲染内容区（不自建标题栏/页脚）；`AppShell` 在页面 key 之外常驻，不要为切页再加 `key` 或整体重挂载。
+- 页面取数统一走 `web/src/lib/queries.ts` 的查询 hooks；变更后用 `queryClient.invalidateQueries` 失效，别在页面挂载时裸请求。
 - 动效统一用 `web/src/index.css` 的 `--motion-*` 令牌与 `motion-*` 语义类，只动
   `opacity`/`transform`；组件不写内联动画，也不引运行时动画库。JS 里需要时长或
   reduced-motion 判断时用 `web/src/lib/motion.ts`（`MOTION_MS` / `prefersReducedMotion`），

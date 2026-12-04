@@ -1,7 +1,14 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { fetchSidebar, fetchStages, listProjects, listSessions } from '@/lib/api'
+import {
+  fetchKnowledgeLibrary,
+  fetchSidebar,
+  fetchStages,
+  listProjects,
+  listSessions,
+} from '@/lib/api'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
 import type {
+  KnowledgeLibraryView,
   MessagesResponse,
   Project,
   SessionStages,
@@ -15,13 +22,14 @@ export const queryKeys = {
   messages: (sessionId: string) => ['messages', sessionId] as const,
   sidebar: (sessionId?: string) => ['sidebar', sessionId ?? ''] as const,
   stages: (sessionId: string) => ['stages', sessionId] as const,
+  knowledgeLibrary: () => ['knowledge', 'library'] as const,
 }
 
 export function useSessions(): UseQueryResult<{ sessions: SessionSummary[] }> {
   return useQuery({
     queryKey: queryKeys.sessions(),
     queryFn: () => listSessions(true),
-    staleTime: 15_000,
+    staleTime: 30_000,
   })
 }
 
@@ -29,7 +37,15 @@ export function useProjects(): UseQueryResult<{ projects: Project[] }> {
   return useQuery({
     queryKey: queryKeys.projects(),
     queryFn: () => listProjects(true),
-    staleTime: 15_000,
+    staleTime: 30_000,
+  })
+}
+
+export function useKnowledgeLibrary(): UseQueryResult<KnowledgeLibraryView> {
+  return useQuery({
+    queryKey: queryKeys.knowledgeLibrary(),
+    queryFn: fetchKnowledgeLibrary,
+    staleTime: 30_000,
   })
 }
 

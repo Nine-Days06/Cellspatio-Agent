@@ -1,35 +1,63 @@
 import { useEffect, useState } from 'react'
-import { AppFooter, AppRail, AppTitleBar } from '@/components/AppChrome'
 import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
 import { LlmSettingsForm } from '@/components/LlmSettingsForm'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { Button } from '@/components/ui/button'
 import { desktopInvoke, isDesktop } from '@/lib/host'
+import { useRememberScroll } from '@/lib/routeState'
+
+type DesktopPaths = { dataDir: string; logsDir: string }
+type RuntimeReport = {
+  python: { version: string | null }
+  r: { present: boolean; seurat: string | null }
+  requirements: string
+}
+
+// 模块级缓存：切回设置页时复用已读取的数据，避免重复 IPC；超过 TTL 后重新读取。
+const CACHE_TTL_MS = 60_000
+let pathsCache: DesktopPaths | null = null
+let pathsCacheAt = 0
+let runtimeCache: RuntimeReport | null = null
+let runtimeCacheAt = 0
 
 /** 统一设置：主题、数据目录、模型与知识连接。 */
 export function SettingsPage() {
   const desktop = isDesktop()
-  const [paths, setPaths] = useState<{ dataDir: string; logsDir: string } | null>(null)
-  const [runtime, setRuntime] = useState<{
-    python: { version: string | null }
-    r: { present: boolean; seurat: string | null }
-    requirements: string
-  } | null>(null)
+  const [paths, setPaths] = useState<DesktopPaths | null>(pathsCache)
+  const [runtime, setRuntime] = useState<RuntimeReport | null>(runtimeCache)
   const [notice, setNotice] = useState('')
+  const scrollRef = useRememberScroll<HTMLElement>('/settings')
 
   useEffect(() => {
     if (!desktop) return
-    void desktopInvoke<{ dataDir: string; logsDir: string }>('desktop_paths')
-      .then(setPaths)
-      .catch((err: unknown) => setNotice(err instanceof Error ? err.message : '无法读取数据目录'))
-    void desktopInvoke<typeof runtime>('runtime_report').then(setRuntime).catch(() => {})
+    if (!pathsCache || Date.now() - pathsCacheAt > CACHE_TTL_MS) {
+      void desktopInvoke<DesktopPaths>('desktop_paths')
+        .then((next) => {
+          pathsCache = next
+          pathsCacheAt = Date.now()
+          setPaths(next)
+        })
+        .catch((err: unknown) => setNotice(err instanceof Error ? err.message : '无法读取数据目录'))
+    }
+    if (!runtimeCache || Date.now() - runtimeCacheAt > CACHE_TTL_MS) {
+      void desktopInvoke<RuntimeReport>('runtime_report')
+        .then((next) => {
+          runtimeCache = next
+          runtimeCacheAt = Date.now()
+          setRuntime(next)
+        })
+        .catch(() => {})
+    }
   }, [desktop])
 
   async function chooseDataDir(): Promise<void> {
     try {
       const selected = await desktopInvoke<string | null>('pick_data_dir')
-      if (selected) {
-        setPaths((current) => (current ? { ...current, dataDir: selected } : current))
+      if (selected && paths) {
+        const next = { ...paths, dataDir: selected }
+        pathsCache = next
+        pathsCacheAt = Date.now()
+        setPaths(next)
         setNotice('数据目录已保存，重启应用后生效。')
       }
     } catch (err) {
@@ -64,11 +92,8 @@ export function SettingsPage() {
     : [{ id: 'settings-appearance', label: '外观' }]
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-      <AppTitleBar />
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <AppRail active="settings" />
-        <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      <main ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
           <header className="mb-6">
             <p className="text-[11px] text-muted-foreground">CellSpatio</p>
             <h1 className="mt-1 text-xl font-semibold tracking-tight">设置</h1>
@@ -183,9 +208,7 @@ export function SettingsPage() {
               )}
             </div>
           </div>
-        </main>
-      </div>
-      <AppFooter />
+      </main>
     </div>
   )
 }
