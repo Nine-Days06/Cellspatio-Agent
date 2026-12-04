@@ -10,9 +10,30 @@ const view = {
   base_url: 'https://open.bigmodel.cn/api/paas/v4',
   onboarded: true,
   configured: true,
+  connected: ['zhipu'],
+  disabled_models: {},
   presets: [
-    { id: 'zhipu', label: '智谱', base_url: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-4-flash'] },
-    { id: 'deepseek', label: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', models: ['deepseek-chat'] },
+    {
+      id: 'zhipu',
+      label: '智谱',
+      client: 'zhipuai',
+      base_url: 'https://open.bigmodel.cn/api/paas/v4',
+      effort_param: 'thinking',
+      models: [
+        { id: 'glm-4-flash', name: 'glm-4-flash', efforts: [], effort_param: '' },
+        { id: 'glm-4.6', name: 'glm-4.6', efforts: [], effort_param: '' },
+      ],
+      connected: true,
+    },
+    {
+      id: 'deepseek',
+      label: 'DeepSeek',
+      client: 'openai',
+      base_url: 'https://api.deepseek.com/v1',
+      effort_param: '',
+      models: [{ id: 'deepseek-chat', name: 'deepseek-chat', efforts: [], effort_param: '' }],
+      connected: false,
+    },
   ],
 }
 
@@ -35,14 +56,35 @@ describe('LlmSettingsForm', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存并切换' }))
 
     await waitFor(() =>
-      expect(desktopInvoke).toHaveBeenCalledWith('save_llm_key', { key: 'sk-new' }),
+      expect(desktopInvoke).toHaveBeenCalledWith('save_llm_key', {
+        provider: 'deepseek',
+        key: 'sk-new',
+      }),
     )
     expect(updateLlmSettings).toHaveBeenCalledWith({
       provider: 'deepseek',
       model: 'deepseek-chat',
       base_url: 'https://api.deepseek.com/v1',
       api_key: 'sk-new',
+      disabled_models: {},
     })
     expect(await screen.findByText('模型已保存并立即生效')).toBeInTheDocument()
+  })
+
+  it('取消勾选模型后随保存提交禁用清单', async () => {
+    render(<LlmSettingsForm />)
+    await waitFor(() => expect(fetchLlmSettings).toHaveBeenCalled())
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'glm-4.6' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存并切换' }))
+
+    await waitFor(() =>
+      expect(updateLlmSettings).toHaveBeenCalledWith({
+        provider: 'zhipu',
+        model: 'glm-4-flash',
+        base_url: 'https://open.bigmodel.cn/api/paas/v4',
+        disabled_models: { zhipu: ['glm-4.6'] },
+      }),
+    )
   })
 })

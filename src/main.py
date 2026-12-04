@@ -9,6 +9,7 @@ from src.analysis.r_executor import RExecutor
 from src.analysis.visualization import Visualizer
 from src.config import (
     BASE_DIR,
+    LLM_PROVIDER,
     data_root,
     env_flag,
     get_current_llm,
@@ -38,7 +39,15 @@ from src.knowledge.lightrag_client import LightRAGClient
 from src.knowledge.llm_factory import build_embedding_func, build_llm_func
 from src.knowledge.local_library import LocalKnowledgeLibrary, default_library_path
 from src.knowledge.settings import KnowledgeSettingsStore
-from src.llm_settings import LlmSettingsStore, build_llm_client
+from src.llm_settings import (
+    PRESETS,
+    LlmSettingsStore,
+    build_llm_client,
+    find_preset,
+    injected_provider_keys,
+    provider_keys_from_env,
+)
+from src.model_catalog import ModelCatalog
 from src.skills.loader import SkillLoader
 from src.skills.registry import SkillRegistry
 from src.ui.analysis_roots import AnalysisRoots
@@ -56,12 +65,23 @@ class CellSpatioAgent:
 
         # 模型设置：桌面端由界面写入 llm.json，密钥来自环境变量；缺失时回退关键词/模板。
         self.llm_settings_store = LlmSettingsStore()
-        # 会话内保存的 Key 只留内存，供后续切供应商/模型时复用；不落盘。
+        # models.dev 目录只在桌面 API 启动后后台刷新；这里同步读旧缓存，不阻塞启动。
+        self.model_catalog = ModelCatalog()
+        settings = self.llm_settings_store.get()
+        # 供应商 Key 只留内存；旧版单 Key 归入当前保存的供应商，保持升级兼容。
+        self.llm_api_keys = {**provider_keys_from_env(), **injected_provider_keys()}
         self.llm_api_key = os.environ.get("CELLSPATIO_LLM_API_KEY", "").strip()
+        if self.llm_api_key and settings.provider:
+            self.llm_api_keys.setdefault(settings.provider, self.llm_api_key)
         llm_client, llm_model, llm_configured = self._initial_llm()
         self.llm_client = llm_client
         self.llm_model = llm_model
         self.llm_configured = llm_configured
+        # 推理强度是全局默认：持久化在 llm.json，按供应商预设决定参数样式。
+        self.llm_reasoning_effort = self._valid_effort(
+            settings.provider or LLM_PROVIDER, llm_model, settings.reasoning_effort
+        )
+        self.llm_effort_style = self._effort_style(settings.provider or LLM_PROVIDER, llm_model)
 
         # 初始化各个组件
         self.intent_parser = IntentParser(llm_client=llm_client, model=llm_model)
@@ -231,6 +251,8 @@ class CellSpatioAgent:
             model=self.llm_model,
             workflow_manager=self.workflow_manager,
             router=self.modal_router,
+            reasoning_effort=self.llm_reasoning_effort,
+            effort_style=self.llm_effort_style,
         )
 
         logger.info("CellSpatioAgent initialized")
@@ -238,7 +260,7 @@ class CellSpatioAgent:
     def _initial_llm(self) -> tuple[Any, str, bool]:
         """按已保存设置构造客户端；无设置时沿用环境变量配置。"""
         settings = self.llm_settings_store.get()
-        api_key = self.llm_api_key
+        api_key = self.llm_api_keys.get(settings.provider, "") or self.llm_api_key
         if settings.provider:
             try:
                 client, model = build_llm_client(
@@ -254,14 +276,44 @@ class CellSpatioAgent:
             logger.warning("LLM client init failed, fallback to keyword/template: %s", e)
             return None, "gpt-4o-mini", False
 
-    def apply_llm(self, provider: str, model: str, base_url: str = "", api_key: str = "") -> None:
+    def _effort_style(self, provider: str, model: str) -> str:
+        """按模型目录的能力决定参数样式；目录缺项时回退供应商预设。"""
+        preset = find_preset(provider) or {}
+        if preset.get("effort_param") == "thinking":
+            return "thinking"
+        catalog = getattr(self, "model_catalog", None)
+        for item in (catalog.models_for(provider) if catalog is not None else None) or []:
+            if item.get("id") == model:
+                return item.get("effort_param", "")
+        return preset.get("effort_param", "")
+
+    def _valid_effort(self, provider: str, model: str, effort: str) -> str:
+        """只保留模型目录确认过的档位；未知模型或无目录时清空。"""
+        catalog = getattr(self, "model_catalog", None)
+        for item in (catalog.models_for(provider) if catalog is not None else None) or []:
+            if item.get("id") == model:
+                return effort if effort in (item.get("efforts") or []) else ""
+        return ""
+
+    def apply_llm(
+        self,
+        provider: str,
+        model: str,
+        base_url: str = "",
+        api_key: str = "",
+        reasoning_effort: str | None = None,
+    ) -> None:
         """热切换模型：重建客户端并同步所有持有客户端的组件。"""
-        key = api_key or self.llm_api_key
+        key = api_key or self.llm_api_keys.get(provider, "") or self.llm_api_key
         client, resolved = build_llm_client(provider, model, base_url, key)
-        self.llm_api_key = key
+        if api_key.strip():
+            self.llm_api_keys[provider] = api_key.strip()
         self.llm_client = client
         self.llm_model = resolved
         self.llm_configured = True
+        if reasoning_effort is not None:
+            self.llm_reasoning_effort = reasoning_effort.strip()
+        self.llm_effort_style = self._effort_style(provider, resolved)
         for component in (
             self.intent_parser,
             self.r_script_generator,
@@ -273,10 +325,24 @@ class CellSpatioAgent:
                 component.llm_client = client
             if hasattr(component, "model"):
                 component.model = resolved
+        self.agent_runtime.reasoning_effort = getattr(self, "llm_reasoning_effort", "")
+        self.agent_runtime.effort_style = self.llm_effort_style
         logger.info("LLM switched to %s/%s", provider, resolved)
 
-    def clear_llm_key(self) -> None:
-        """清空内存中的 Key 并标记未配置；凭据库由桌面端负责删除。"""
+    def connected_providers(self) -> list[str]:
+        """Key 已就绪（或本身免 Key）的供应商；接口只回传 id。"""
+        return [
+            preset["id"]
+            for preset in PRESETS
+            if not preset.get("requires_key", True) or self.llm_api_keys.get(preset["id"])
+        ]
+
+    def clear_llm_key(self, provider: str | None = None) -> None:
+        """清空指定供应商的内存 Key；已建立客户端保留到下次切换。"""
+        if provider:
+            self.llm_api_keys.pop(provider, None)
+            return
+        self.llm_api_keys.clear()
         self.llm_api_key = ""
         os.environ.pop("CELLSPATIO_LLM_API_KEY", None)
         self.llm_configured = False

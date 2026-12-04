@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, LogOut, Square } from 'lucide-react'
 import { APP_VERSION, StatusBar } from '@/components/AppChrome'
+import { ComposerModelPicker } from '@/components/ComposerModelPicker'
 import { StageSpine } from '@/components/StageSpine'
 import { Splitter } from '@/components/Splitter'
 import { DropOverlay } from '@/components/DropOverlay'
@@ -927,6 +928,7 @@ export function ChatPage() {
               </button>
             )}
           </div>
+          <ComposerModelPicker />
           </div>
           <p className="composer-help mt-2 text-xs text-muted-foreground">Enter 发送，Shift + Enter 换行；分析须独立授权。</p>
           </div>

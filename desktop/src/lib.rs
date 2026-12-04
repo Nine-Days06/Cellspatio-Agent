@@ -456,27 +456,110 @@ fn clear_knowledge_token() -> Result<(), String> {
     }
 }
 
-fn llm_key_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("CellSpatioLLM", "api-key").map_err(|error| error.to_string())
+const LLM_SERVICE: &str = "CellSpatioLLM";
+const LLM_LEGACY_ACCOUNT: &str = "api-key";
+const LLM_INDEX_ACCOUNT: &str = "providers";
+
+fn llm_key_entry(account: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(LLM_SERVICE, account).map_err(|error| error.to_string())
 }
 
-/// 读取已保存的模型 Key；sidecar 启动时以环境变量注入，不明文落盘。
+fn delete_credential(account: &str) -> Result<(), String> {
+    match llm_key_entry(account)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// 旧版单条 Key；保留环境变量注入以兼容未迁移的安装。
 pub(crate) fn llm_key() -> Option<String> {
-    llm_key_entry().ok()?.get_password().ok()
+    llm_key_entry(LLM_LEGACY_ACCOUNT).ok()?.get_password().ok()
 }
 
-#[tauri::command]
-fn save_llm_key(key: String) -> Result<(), String> {
-    llm_key_entry()?
-        .set_password(&key)
+fn llm_provider_ids() -> Vec<String> {
+    llm_key_entry(LLM_INDEX_ACCOUNT)
+        .ok()
+        .and_then(|entry| entry.get_password().ok())
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_provider_ids(ids: &[String]) -> Result<(), String> {
+    let raw = serde_json::to_string(ids).map_err(|error| error.to_string())?;
+    llm_key_entry(LLM_INDEX_ACCOUNT)?
+        .set_password(&raw)
         .map_err(|error| error.to_string())
 }
 
+/// 已保存的供应商 Key；sidecar 以 JSON Map 注入，不明文落盘。
+pub(crate) fn llm_keys() -> Vec<(String, String)> {
+    llm_provider_ids()
+        .into_iter()
+        .filter_map(|provider| {
+            let key = llm_key_entry(&provider).ok()?.get_password().ok()?;
+            Some((provider, key))
+        })
+        .collect()
+}
+
 #[tauri::command]
-fn clear_llm_key() -> Result<(), String> {
-    match llm_key_entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(error.to_string()),
+fn save_llm_key(provider: String, key: String) -> Result<(), String> {
+    let provider = provider.trim();
+    if provider.is_empty() {
+        return Err("未指定供应商".into());
+    }
+    llm_key_entry(provider)?
+        .set_password(&key)
+        .map_err(|error| error.to_string())?;
+    let mut ids = llm_provider_ids();
+    if !ids.iter().any(|id| id == provider) {
+        ids.push(provider.to_string());
+        save_provider_ids(&ids)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_llm_key(provider: Option<String>) -> Result<(), String> {
+    let clear_all = provider.is_none();
+    let targets = match provider {
+        Some(provider) => vec![provider],
+        None => llm_provider_ids(),
+    };
+    for target in &targets {
+        delete_credential(target)?;
+    }
+    let remaining: Vec<String> = llm_provider_ids()
+        .into_iter()
+        .filter(|id| !targets.contains(id))
+        .collect();
+    save_provider_ids(&remaining)?;
+    if clear_all {
+        delete_credential(LLM_LEGACY_ACCOUNT)?;
+    }
+    Ok(())
+}
+
+/// 旧版单条 Key 归入 llm.json 当前供应商；无法确定供应商时保留旧注入。
+pub(crate) fn migrate_legacy_llm_key(data_dir: &Path) {
+    let Some(legacy) = llm_key() else {
+        return;
+    };
+    let provider = fs::read_to_string(data_dir.join("llm.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|value| {
+            value
+                .get("provider")
+                .and_then(|provider| provider.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    if provider.is_empty() {
+        return;
+    }
+    if save_llm_key(provider, legacy).is_ok() {
+        let _ = delete_credential(LLM_LEGACY_ACCOUNT);
     }
 }
 

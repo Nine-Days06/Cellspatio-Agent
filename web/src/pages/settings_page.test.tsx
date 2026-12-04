@@ -12,6 +12,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
         model: 'glm-4.6',
         base_url: '',
         configured: true,
+        connected: [],
+        disabled_models: {},
         onboarded: true,
         has_key: true,
         presets: [],
