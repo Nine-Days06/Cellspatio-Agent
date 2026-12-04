@@ -12,6 +12,7 @@ import { DesktopStartup } from './pages/DesktopStartup'
 import { HomePage } from './pages/HomePage'
 import { KnowledgePage } from './pages/KnowledgePage'
 import { LoginPage } from './pages/LoginPage'
+import { RunsPage } from './pages/RunsPage'
 import { SettingsPage } from './pages/SettingsPage'
 
 export default function App() {
@@ -102,16 +103,25 @@ export default function App() {
         ? <ChatPage />
         : route === '/knowledge'
           ? <KnowledgePage />
+          : route === '/runs'
+            ? <RunsPage />
           : route === '/settings'
             ? <SettingsPage />
             : desktop
               ? <ChatPage />
               : <HomePage />
   // 所有主路由共用常驻外壳：外壳在页面 key 之外，切页时不重建。
-  const useShell = route === '/' || route === '/workspace' || route === '/knowledge' || route === '/settings'
+  const useShell =
+    route === '/' ||
+    route === '/workspace' ||
+    route === '/runs' ||
+    route === '/knowledge' ||
+    route === '/settings'
   const shellActive: RailSection | undefined =
     route === '/workspace' || (route === '/' && desktop)
       ? 'workspace'
+      : route === '/runs'
+        ? 'runs'
       : route === '/knowledge'
         ? 'knowledge'
         : route === '/settings'

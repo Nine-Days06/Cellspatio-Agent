@@ -47,6 +47,99 @@ export interface SessionStages {
   stages: StageEntry[]
 }
 
+/** GET /api/projects/{id}/runs：项目只读运行索引。 */
+export interface RunInputSummary {
+  name: string | null
+  cells: number | null
+  features: number | null
+  zero_count_cells: number | null
+  warnings: string[]
+  files: { name: string; bytes: number | null; sha256: string | null }[]
+}
+
+export interface ProjectRunSummary {
+  project_id: string
+  session_id: string
+  session_title: string | null
+  session_archived_at: string | null
+  run_id: string
+  revision: number
+  last_activity_at: string | null
+  input: RunInputSummary
+  stages: StageEntry[]
+}
+
+export interface ProjectRunsResponse {
+  project: { id: string; label: string; archived_at: string | null }
+  runs: ProjectRunSummary[]
+}
+
+export interface RunReviewFact {
+  status: string
+  current: boolean
+  reason: string | null
+  reviewer?: string | null
+  created_at: string | null
+  invalidated_reason: string | null
+  evidence_reason?: string | null
+}
+
+export interface RunAttempt {
+  attempt_id?: string
+  preview_id?: string
+  status: string
+  created_at: string
+  finished_at: string | null
+  tool_version: string | null
+  parameters: Record<string, unknown> | null
+  missing: string[]
+  result: Record<string, unknown> | null
+  review: RunReviewFact | null
+  error?: string | null
+  dims?: number[]
+}
+
+export interface RunReviewRecord {
+  review_id: string
+  outcome?: string
+  dims?: number[]
+  reason: string | null
+  reviewer?: string | null
+  created_at: string | null
+  current: boolean
+  invalidated_reason: string | null
+}
+
+export interface RunArtifact {
+  name: string
+  kind: 'image' | 'table' | 'record'
+  bytes: number | null
+  sha256: string | null
+  registered: boolean
+  attempt_id?: string
+}
+
+export interface ProjectRunStage {
+  id: string
+  label: string
+  status: StageStatus
+  updated_at: string | null
+  execution_status: string | null
+  review: RunReviewFact | null
+  attempts: RunAttempt[]
+  reviews: RunReviewRecord[]
+  artifacts: RunArtifact[]
+}
+
+export interface ProjectRunDetail {
+  project: { id: string; label: string; archived_at: string | null }
+  session: { id: string; title: string | null; archived_at: string | null }
+  run: ProjectRunSummary
+  stages: ProjectRunStage[]
+  blocked: string[]
+  readonly: true
+}
+
 /** GET /api/status：状态栏遥测；未知字段为 null。 */
 export interface StatusSnapshot {
   service: 'ok'

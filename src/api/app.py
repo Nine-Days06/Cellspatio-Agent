@@ -25,6 +25,7 @@ from src.api import (
     routes_pca,
     routes_projects,
     routes_qc,
+    routes_runs,
     routes_sessions,
     routes_stages,
     routes_upload,
@@ -119,6 +120,7 @@ def create_app(agent: Any) -> FastAPI:
     app.include_router(routes_upload.router)
     app.include_router(routes_qc.router)
     app.include_router(routes_stages.router)
+    app.include_router(routes_runs.router)
     app.include_router(routes_pca.router)
     app.include_router(routes_clusters.router)
     app.include_router(routes_markers.router)
@@ -152,6 +154,11 @@ def create_app(agent: Any) -> FastAPI:
             """前端路由直达时返回同一入口；桌面没有登录/工作区页，回主界面。"""
             if desktop:
                 return RedirectResponse("/")
+            return FileResponse(index)
+
+        @app.get("/runs", include_in_schema=False, response_model=None)
+        def runs_index() -> FileResponse:
+            """项目运行页直达；桌面与 hosted 都渲染同一入口。"""
             return FileResponse(index)
 
         app.mount("/", StaticFiles(directory=_WEB_DIST, html=True))

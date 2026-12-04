@@ -3,6 +3,7 @@ import {
   Archive,
   ChevronDown,
   FolderPlus,
+  History,
   Menu,
   MoreHorizontal,
   Pencil,
@@ -24,6 +25,7 @@ import {
 } from '@/lib/api'
 import type { EnvStatus, KbStats, Project, SessionSummary, UsageSummary } from '@/lib/types'
 import { groupSessions } from '@/lib/sessionGroups'
+import { navigate } from '@/lib/navigation'
 import { isDesktop } from '@/lib/host'
 import { loadSessionPrefs, saveSessionPrefs } from '@/lib/sessionPrefs'
 import { Button } from '@/components/ui/button'
@@ -720,6 +722,14 @@ export function Sidebar({
                       </span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    aria-label={`查看项目运行 ${project.label}`}
+                    onClick={() => navigate('/runs', `project=${encodeURIComponent(project.id)}`)}
+                    className="grid size-7 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted"
+                  >
+                    <History className="size-4" aria-hidden="true" />
+                  </button>
                   <button
                     type="button"
                     aria-label={`在 ${project.label} 新建会话`}

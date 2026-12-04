@@ -8,7 +8,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `web/src/App.tsx` | 路由容器：`/`、`/workspace`、`/knowledge`、`/settings` 共用常驻 `AppShell`（在页面 key 之外，切页不重建）；桌面根路径直接渲染工作台，hosted 根路径渲染首页；`/login` 无壳 |
+| `web/src/App.tsx` | 路由容器：`/`、`/workspace`、`/runs`、`/knowledge`、`/settings` 共用常驻 `AppShell`（在页面 key 之外，切页不重建）；桌面根路径直接渲染工作台，hosted 根路径渲染首页；`/login` 无壳 |
 | `web/src/pages/HomePage.tsx` | hosted 启动页：登录 / 试用 / 进入工作区；桌面端不再使用 |
 | `web/src/pages/SettingsPage.tsx` | 统一设置：主题、数据目录与运行时、模型、知识连接；hosted 隐藏仅桌面项 |
 | `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；由工作台挂载，可跳过 |
@@ -16,9 +16,10 @@
 | `web/src/components/ComposerModelPicker.tsx` | 桌面输入框工具区：跨供应商模型菜单（只列已连接且未禁用）与按模型档位的推理强度，复用 `ContextMenu` |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
 | `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话 |
+| `web/src/pages/RunsPage.tsx` | 项目运行只读页：`?project=&session=&run=` 定位运行，展示跨会话运行索引、阶段尝试、人工复核历史与经校验产物；不执行 R、不审批、不登记 |
 | `web/src/components/AppChrome.tsx` | 共享外壳：`AppShell`（标题栏 + 导航 + 内容槽 + 可选页脚）/ `AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail`（窄屏底部横栏、`md+` 左侧竖栏）/ `StatusBar` / `AppFooter`；工作台栏的项目按钮切换项目栏显隐 |
 | `web/src/lib/routeState.ts` | 会话级路由状态：内存版滚动位置与局部 UI 状态（`useRouteState`/`useRememberScroll`），整页刷新即清空 |
-| `web/src/lib/queries.ts` | TanStack Query 查询层：sessions/projects/messages/sidebar/stages/knowledge 的 key 与 hooks，只读列表 staleTime 30s |
+| `web/src/lib/queries.ts` | TanStack Query 查询层：sessions/projects/messages/sidebar/stages/project-runs/knowledge 的 key 与 hooks，只读列表 staleTime 30s |
 | `web/src/lib/commands.ts` | 单一命令注册表：菜单、命令面板、全局快捷键都从这里取动作 |
 | `web/src/components/GlobalCommands.tsx` | 全局快捷键与 `cellspatio://menu` 菜单事件到命令注册表的桥接 |
 | `web/src/lib/paneLayout.ts` + `web/src/components/Splitter.tsx` | 三栏宽度夹取、持久化与拖动分隔条 |
@@ -27,7 +28,7 @@
 | `web/src/lib/sessionPrefs.ts` | 会话内筛选/选中阶段/检查器/滚动等界面状态持久化 |
 | `web/src/components/CommandPalette.tsx` | `Ctrl/Cmd+K` 全局命令面板：路由此地、会话/项目跳转、新建会话/项目 |
 | `web/src/pages/KnowledgePage.tsx` | 桌面本地知识库：文档统计/筛选/导入/重试/删除、清空确认、local/remote/off 设置 |
-| `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace`、`/knowledge`、`/settings` 切换与 popstate |
+| `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace`、`/runs`、`/knowledge`、`/settings` 切换、查询串订阅与 popstate |
 | `web/src/components/UploadDialog.tsx` | 上传 CSV / 10x zip；hosted 前端只挡单文件 100 MB，桌面单用户不限 |
 | `web/src/components/` | 会话、确认卡、阶段复核、图表、Markdown 等交互组件 |
 | `web/src/components/ReasoningPanel.tsx` | 统一思考条：进行中指示、字数、预览、展开回看与耗时 |

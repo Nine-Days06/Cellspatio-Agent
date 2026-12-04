@@ -1,4 +1,4 @@
-"""四个受控阶段的领域定义；目录与失败投影的唯一来源。"""
+"""受控阶段的领域定义与展示名；目录、失败投影和阶段列表的唯一来源。"""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +19,15 @@ PCA = StageDefinition("pca", "sc_pca", "pca_review")
 CLUSTER = StageDefinition("cluster", "sc_clusters", "cluster_review")
 MARKER = StageDefinition("marker", "sc_markers", "marker_review")
 STAGE_DEFINITIONS = (FILTER, PCA, CLUSTER, MARKER)
+
+STAGE_LABELS = (
+    ("qc", "QC"),
+    ("filter", "过滤"),
+    ("pca", "PCA"),
+    ("dimensions", "维度选择"),
+    ("cluster", "聚类"),
+    ("marker", "Markers"),
+)
 
 
 def stage_directory(definition: StageDefinition, root: Path, attempt_id: str) -> tuple[Path, Path]:

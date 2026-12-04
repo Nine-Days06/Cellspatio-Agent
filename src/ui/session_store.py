@@ -994,6 +994,24 @@ class SessionStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def list_project_runs(self, project_id: str) -> list[dict[str, Any]]:
+        """跨会话列出项目运行（含归档会话），最新在前。"""
+        clauses = ["s.project_id = ?"]
+        params: list[Any] = [project_id]
+        if self.workspace_id is not None:
+            clauses.append("s.workspace_id = ?")
+            params.append(self.workspace_id)
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT q.run_id, q.session_id, s.title AS session_title, "
+                "s.archived_at AS session_archived_at, s.project_id "
+                "FROM qc_runs q JOIN sessions s ON s.id = q.session_id "
+                f"WHERE {' AND '.join(clauses)} "
+                "ORDER BY q.rowid DESC",
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def activate_qc_preview(
         self, session_id: str, run_id: str, revision: int, preview: dict[str, Any]
     ) -> None:

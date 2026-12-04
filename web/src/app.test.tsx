@@ -12,6 +12,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 })
 vi.mock('@/pages/ChatPage', () => ({ ChatPage: () => <div>chat-page</div> }))
 vi.mock('@/pages/KnowledgePage', () => ({ KnowledgePage: () => <div>knowledge-page</div> }))
+vi.mock('@/pages/RunsPage', () => ({ RunsPage: () => <div>runs-page</div> }))
 
 function render(ui: ReactElement) {
   return renderBase(
@@ -76,6 +77,14 @@ describe('App 页面容器', () => {
     expect(container.querySelector('[data-testid="app-shell"]')).toBe(shell)
     expect(container.querySelectorAll('[data-testid="app-titlebar"]')).toHaveLength(1)
     expect(screen.getByRole('button', { name: '知识库' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('项目运行页在常驻外壳内，导航高亮运行', () => {
+    window.history.pushState({}, '', '/runs')
+    render(<App />)
+
+    expect(screen.getByText('runs-page')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '运行' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('桌面启动恢复到仍存在的上次会话', async () => {

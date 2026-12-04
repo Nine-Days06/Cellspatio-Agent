@@ -21,6 +21,10 @@ CONTRACTS = [
     ("src/api/routes_markers.py", "candidates", "MarkerPage"),
     ("src/api/routes_stages.py", "get_stages", "SessionStages"),
     ("src/api/routes_meta.py", "status", "StatusSnapshot"),
+    ("src/api/project_runs.py", "run_summary", "ProjectRunSummary"),
+    ("src/api/project_runs.py", "_input_summary", "RunInputSummary"),
+    ("src/api/project_runs.py", "run_detail", "ProjectRunDetail"),
+    ("src/api/routes_runs.py", "list_runs", "ProjectRunsResponse"),
 ]
 
 # 边界：以下类型无法静态解析，递归到此跳过，只保留外层键校验。

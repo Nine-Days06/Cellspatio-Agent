@@ -16,6 +16,8 @@ import type {
   MarkerPage,
   LocalInputResponse,
   Project,
+  ProjectRunDetail,
+  ProjectRunsResponse,
   UsageSummary,
   WorkspaceResponse,
   LoginResponse,
@@ -24,7 +26,7 @@ import type {
   LlmSettingsView,
   StatusSnapshot,
 } from '@/lib/types'
-import { jsonHeaders, requestJson } from '@/lib/http'
+import { jsonHeaders, requestJson, requestResponse } from '@/lib/http'
 
 export { ApiError } from '@/lib/http'
 
@@ -98,6 +100,44 @@ export function updateProject(projectId: string, body: UpdateProjectBody): Promi
 
 export function fetchProjectUsage(projectId: string): Promise<UsageSummary> {
   return requestJson(`/api/projects/${encodeURIComponent(projectId)}/usage`)
+}
+
+export function fetchProjectRuns(projectId: string): Promise<ProjectRunsResponse> {
+  return requestJson(`/api/projects/${encodeURIComponent(projectId)}/runs`)
+}
+
+export function fetchProjectRun(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+): Promise<ProjectRunDetail> {
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}`,
+  )
+}
+
+export function projectRunArtifactPath(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  stage: string,
+  attemptId: string,
+  name: string,
+): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(stage)}/${encodeURIComponent(attemptId)}/${encodeURIComponent(name)}`
+}
+
+export function fetchProjectRunArtifact(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  stage: string,
+  attemptId: string,
+  name: string,
+): Promise<Response> {
+  return requestResponse(
+    projectRunArtifactPath(projectId, sessionId, runId, stage, attemptId, name),
+  )
 }
 
 export function registerLocalInput(sessionId: string, path: string): Promise<LocalInputResponse> {
