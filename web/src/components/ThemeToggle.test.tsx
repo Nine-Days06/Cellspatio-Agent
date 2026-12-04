@@ -58,7 +58,7 @@ describe('ThemeToggle', () => {
     expect(screen.getByRole('button', { name: '切换到浅色模式' })).toBeInTheDocument()
   })
 
-  it('首屏无过渡标记，点击后短暂启用并自动移除，图标带旋转类', async () => {
+  it('首屏无过渡标记，点击后短暂启用并自动移除，图标带动效类', async () => {
     render(<ThemeToggle />)
     expect(document.documentElement).not.toHaveClass('theme-transition')
     const button = screen.getByRole('button', { name: '切换到深色模式' })

@@ -142,7 +142,7 @@ body {
 .motion-fade { animation: motion-fade-in var(--motion-enter) var(--motion-ease) backwards; }
 .motion-fade-fast { animation: motion-fade-in var(--motion-hint) var(--motion-ease) backwards; }
 .motion-swap { animation: motion-fade-in var(--motion-fast) var(--motion-ease) backwards; }
-.motion-icon { animation: motion-icon-in var(--motion-base) var(--motion-ease-enter) backwards; }
+.motion-icon { animation: motion-icon-in var(--motion-fast) var(--motion-ease-enter) backwards; }
 .motion-caret { animation: motion-caret var(--motion-blink) steps(1, end) infinite; }
 .motion-shimmer { animation: motion-shimmer var(--motion-shimmer) linear infinite; }
 /* 折叠走 grid-template-rows 会触发布局；长列表/思考条压到 120ms，缩短可感知的布局过渡。 */
@@ -194,7 +194,7 @@ html.theme-transition body {
 
 @keyframes motion-enter-up { from { opacity: 0; translate: 0 6px; } }
 @keyframes motion-fade-in { from { opacity: 0; } }
-@keyframes motion-icon-in { from { opacity: 0; rotate: -90deg; } }
+@keyframes motion-icon-in { from { opacity: 0; scale: 0.9; } }
 @keyframes motion-caret { 0%, 45% { opacity: 1; } 55%, 100% { opacity: 0; } }
 @keyframes motion-shimmer { from { translate: -100% 0; } to { translate: 100% 0; } }
 @keyframes drawer-in { from { translate: -100% 0; } }
