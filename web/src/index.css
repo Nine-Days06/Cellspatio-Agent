@@ -287,5 +287,35 @@ html.theme-transition body {
   .original-image-dialog { padding: 0.5rem; gap: 0.5rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  /* 运动类退化为纯透明度淡入：位移、旋转、缩放一律不播，但保留状态可读性。 */
+  .motion-enter-up,
+  .motion-fade,
+  .motion-fade-fast,
+  .motion-swap,
+  .motion-icon {
+    animation-name: motion-fade-in !important;
+    animation-duration: var(--motion-fast) !important;
+  }
+  .motion-caret,
+  .motion-shimmer,
+  .animate-spin,
+  .animate-pulse,
+  .session-selected::before,
+  .sidebar-drawer[data-open],
+  .sidebar-drawer[data-open].sidebar-drawer-out {
+    animation: none !important;
+  }
+  /* 折叠、按压、悬浮层的位移/缩放瞬时完成，颜色与透明度过渡保留。 */
+  .motion-collapse,
+  .motion-collapse-panel,
+  .transition-transform { transition: none !important; }
+  .motion-press { transition-property: color, background-color, border-color, opacity !important; }
+  .motion-press:active:not(:disabled) { scale: none !important; }
+  .motion-float { transition-property: opacity !important; }
+  .motion-float-hidden { scale: none !important; }
+  /* 弹窗只淡入淡出，不缩放。 */
+  [data-slot="dialog-content"] { transition-property: opacity !important; }
+  [data-slot="dialog-content"][data-starting-style],
+  [data-slot="dialog-content"][data-ending-style] { scale: none !important; }
+  *, *::before, *::after { scroll-behavior: auto !important; }
 }
