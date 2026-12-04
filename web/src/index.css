@@ -145,8 +145,9 @@ body {
 .motion-icon { animation: motion-icon-in var(--motion-base) var(--motion-ease-enter) backwards; }
 .motion-caret { animation: motion-caret var(--motion-blink) steps(1, end) infinite; }
 .motion-shimmer { animation: motion-shimmer var(--motion-shimmer) linear infinite; }
-.motion-collapse { display: grid; transition: grid-template-rows var(--motion-base) var(--motion-ease); }
-.motion-collapse-panel { display: grid; transition: grid-template-rows var(--motion-page) var(--motion-ease); }
+/* 折叠走 grid-template-rows 会触发布局；长列表/思考条压到 120ms，缩短可感知的布局过渡。 */
+.motion-collapse { display: grid; transition: grid-template-rows var(--motion-fast) var(--motion-ease); }
+.motion-collapse-panel { display: grid; transition: grid-template-rows var(--motion-fast) var(--motion-ease); }
 .motion-collapse > *, .motion-collapse-panel > * { min-height: 0; overflow: hidden; }
 .motion-press {
   transition:
