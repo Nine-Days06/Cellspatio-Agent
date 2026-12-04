@@ -687,6 +687,7 @@ export interface LlmSettingsView {
   provider: string
   model: string
   base_url: string
+  reasoning_effort: string
   onboarded: boolean
   configured: boolean
   connected: string[]

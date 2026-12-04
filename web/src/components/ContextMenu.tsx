@@ -1,5 +1,5 @@
 /** 通用右键菜单：键盘可达（方向键/Enter/Esc），关闭后焦点回到触发元素。 */
-import { useEffect, useRef, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 
@@ -9,6 +9,8 @@ export interface ContextMenuItem {
   icon?: ReactNode
   danger?: boolean
   disabled?: boolean
+  group?: string
+  checked?: boolean
   onSelect: () => void
 }
 
@@ -19,6 +21,8 @@ export function ContextMenu({
   items,
   onClose,
   ariaLabel = '上下文菜单',
+  placeAbove = false,
+  className,
 }: {
   open: boolean
   x: number
@@ -26,6 +30,8 @@ export function ContextMenu({
   items: ContextMenuItem[]
   onClose: () => void
   ariaLabel?: string
+  placeAbove?: boolean
+  className?: string
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
@@ -72,7 +78,7 @@ export function ContextMenu({
       ref={menuRef}
       role="menu"
       aria-label={ariaLabel}
-      style={{ left: x, top: y }}
+      style={{ left: x, top: y, transform: placeAbove ? 'translateY(-100%)' : undefined }}
       onKeyDown={(event) => {
         if (event.key === 'ArrowDown') {
           event.preventDefault()
@@ -82,29 +88,43 @@ export function ContextMenu({
           moveFocus(-1)
         }
       }}
-      className="fixed z-[70] min-w-40 rounded-md border border-border bg-card p-1 text-sm shadow-lg"
+      className={cn(
+        'fixed z-[70] max-h-[60vh] min-w-40 overflow-y-auto rounded-md border border-border bg-card p-1 text-sm shadow-lg',
+        className,
+      )}
     >
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          role="menuitem"
-          disabled={item.disabled}
-          data-danger={item.danger ? 'true' : undefined}
-          onClick={() => {
-            item.onSelect()
-            onClose()
-          }}
-          className={cn(
-            'flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[13px] outline-none',
-            'focus:bg-accent focus:text-accent-foreground hover:bg-accent hover:text-accent-foreground',
-            item.danger ? 'text-destructive' : 'text-foreground',
-            'disabled:cursor-not-allowed disabled:opacity-50',
+      {items.map((item, index) => (
+        <Fragment key={item.id}>
+          {item.group && item.group !== items[index - 1]?.group && (
+            <div
+              role="presentation"
+              className="px-2 pb-1 pt-2 text-[11px] uppercase tracking-wide text-muted-foreground"
+            >
+              {item.group}
+            </div>
           )}
-        >
-          {item.icon}
-          <span className="truncate">{item.label}</span>
-        </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={item.disabled}
+            data-danger={item.danger ? 'true' : undefined}
+            aria-current={item.checked ? 'true' : undefined}
+            onClick={() => {
+              item.onSelect()
+              onClose()
+            }}
+            className={cn(
+              'flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[13px] outline-none',
+              'focus:bg-accent focus:text-accent-foreground hover:bg-accent hover:text-accent-foreground',
+              item.danger ? 'text-destructive' : 'text-foreground',
+              'disabled:cursor-not-allowed disabled:opacity-50',
+            )}
+          >
+            {item.icon}
+            <span className="truncate">{item.label}</span>
+            {item.checked && <span className="ml-auto text-xs">✓</span>}
+          </button>
+        </Fragment>
       ))}
     </div>,
     document.body,
