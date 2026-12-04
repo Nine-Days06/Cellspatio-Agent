@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { listProjects, listSessions } from '@/lib/api'
 import { APP_COMMANDS, runCommandId } from '@/lib/commands'
 import { navigate } from '@/lib/navigation'
+import { isDesktop } from '@/lib/host'
 import { cn } from '@/lib/utils'
 
 interface Command {
@@ -74,7 +75,7 @@ export function CommandPalette() {
     const base: Command[] = [
       { id: 'go-workspace', group: '前往', label: '工作台', run: go('/workspace') },
       { id: 'go-knowledge', group: '前往', label: '本地知识库', run: go('/knowledge') },
-      { id: 'go-home', group: '前往', label: '主页', run: go('/') },
+      ...(isDesktop() ? [] : [{ id: 'go-home', group: '前往', label: '主页', run: go('/') }]),
       { id: 'go-settings', group: '前往', label: '设置', run: go('/settings') },
     ]
     // 动作类命令统一来自注册表，避免与原生菜单/快捷键各写一份。
@@ -129,7 +130,7 @@ export function CommandPalette() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-w-lg gap-0 overflow-hidden p-0" showCloseButton={false}>
+      <DialogContent motion="instant" className="max-w-lg gap-0 overflow-hidden p-0" showCloseButton={false}>
         <DialogTitle className="sr-only">命令面板</DialogTitle>
         <div className="flex items-center gap-2 border-b border-border px-3">
           <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

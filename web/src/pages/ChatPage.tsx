@@ -17,6 +17,7 @@ import { StageSpine } from '@/components/StageSpine'
 import { Splitter } from '@/components/Splitter'
 import { DropOverlay } from '@/components/DropOverlay'
 import { ConfirmCard } from '@/components/ConfirmCard'
+import { OnboardingWizard } from '@/components/OnboardingWizard'
 import {
   EvidenceInspector,
   type EvidenceSelection,
@@ -30,6 +31,7 @@ import {
   ApiError,
   confirmAction,
   createSession,
+  fetchLlmSettings,
   fetchStatus,
   logout,
   registerLocalInput,
@@ -52,6 +54,7 @@ import {
 } from '@/lib/queries'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
 import { clampPaneWidth, loadPaneWidths, savePaneWidths, type PaneId } from '@/lib/paneLayout'
+import { readRouteState, writeRouteState } from '@/lib/routeState'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { loadSessionPrefs, saveSessionPrefs } from '@/lib/sessionPrefs'
 import {
@@ -137,12 +140,28 @@ export function ChatPage() {
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [inspectorVisible, setInspectorVisible] = useState(true)
   const [importOpen, setImportOpen] = useState(false)
-  const [projectsVisible, setProjectsVisible] = useState(true)
+  const [projectsVisible, setProjectsVisible] = useState(() =>
+    readRouteState('/workspace', 'projectsVisible', true),
+  )
+  const [showOnboarding, setShowOnboarding] = useState(false)
   const [spineVisible, setSpineVisible] = useState(true)
   const [paneWidths, setPaneWidths] = useState(loadPaneWidths)
   const [telemetry, setTelemetry] = useState<StatusSnapshot | null>(null)
   const [offline, setOffline] = useState(() => !navigator.onLine)
   const lastError = useLastError()
+
+  useEffect(() => {
+    writeRouteState('/workspace', 'projectsVisible', projectsVisible)
+  }, [projectsVisible])
+
+  useEffect(() => {
+    if (!isDesktop()) return
+    void fetchLlmSettings()
+      .then((view) => {
+        if (!view.onboarded) setShowOnboarding(true)
+      })
+      .catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     const update = () => setOffline(!navigator.onLine)
@@ -705,28 +724,27 @@ export function ChatPage() {
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <Sidebar
+        sessions={sessions}
+        projects={projects}
+        activeId={sessionId}
+        kbStats={kbStats}
+        env={env}
+        loading={sessionsQuery.isLoading}
+        onSelect={switchTo}
+        onCreated={handleCreated}
+        onDeleted={handleDeleted}
+        onArchived={handleDeleted}
+        onChanged={refreshNavigation}
+        collapsed={!projectsVisible}
+        style={{ width: paneWidths.projects }}
+      />
       {projectsVisible && (
-        <>
-          <Sidebar
-            sessions={sessions}
-            projects={projects}
-            activeId={sessionId}
-            kbStats={kbStats}
-            env={env}
-            loading={sessionsQuery.isLoading}
-            onSelect={switchTo}
-            onCreated={handleCreated}
-            onDeleted={handleDeleted}
-            onArchived={handleDeleted}
-            onChanged={refreshNavigation}
-            style={{ width: paneWidths.projects }}
-          />
-          <Splitter
-            ariaLabel="调整项目栏宽度"
-            onResize={(delta) => resizePane('projects', delta)}
-            className="hidden min-[1360px]:block"
-          />
-        </>
+        <Splitter
+          ariaLabel="调整项目栏宽度"
+          onResize={(delta) => resizePane('projects', delta)}
+          className="hidden md:block"
+        />
       )}
       {spineVisible && (
         <>
@@ -935,6 +953,9 @@ export function ChatPage() {
         </>
       )}
       </div>
+      {isDesktop() && (
+        <OnboardingWizard open={showOnboarding} onClose={() => setShowOnboarding(false)} />
+      )}
       <StatusBar
         items={[
           {
