@@ -104,24 +104,38 @@ def _validate_disabled(
     disabled: dict[str, list[str]],
     presets: list[dict[str, Any]],
     connected: set[str],
+    existing: dict[str, list[str]],
     provider: str,
     model: str,
     api_key: str,
 ) -> None:
-    """禁用项只允许已连接供应商下真实存在的模型，且不能禁用待生效模型。"""
+    """新增禁用项只允许已连接供应商下真实存在的模型；旧项允许跨连接保留。"""
     allowed = {preset["id"]: [item["id"] for item in preset["models"]] for preset in presets}
     connected = set(connected)
     if api_key.strip():
         connected.add(provider)
     for target, ids in disabled.items():
-        if target not in connected:
+        known = set(existing.get(target, []))
+        added = [item for item in ids if item not in known]
+        if added and target not in connected:
             raise HTTPException(status_code=400, detail=f"供应商 {target} 未连接")
-        unknown = next((item for item in ids if item not in allowed.get(target, [])), "")
+        unknown = next((item for item in added if item not in allowed.get(target, [])), "")
         if unknown:
             raise HTTPException(status_code=400, detail=f"模型不存在：{unknown}")
     target_model = model.strip() or next(iter(allowed.get(provider, [])), "")
     if target_model and target_model in disabled.get(provider, []):
         raise HTTPException(status_code=400, detail="请先切换模型，再禁用当前模型")
+
+
+def _model_efforts(presets: list[dict[str, Any]], provider: str, model: str) -> list[str]:
+    """取当前模型声明的强度档位；找不到模型时视为无档位。"""
+    for preset in presets:
+        if preset["id"] != provider:
+            continue
+        for item in preset["models"]:
+            if item["id"] == model:
+                return list(item.get("efforts") or [])
+    return []
 
 
 @router.get("/settings")
@@ -138,13 +152,26 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
     if not hasattr(agent, "apply_llm"):
         raise HTTPException(status_code=400, detail="当前进程不支持热切换模型")
     provided_key = (body.api_key or "").strip()
+    catalog = getattr(request.app.state, "model_catalog", None)
+    connected = set(getattr(agent, "connected_providers", lambda: [])())
+    presets = [_preset_view(preset, catalog, connected) for preset in PRESETS]
     if body.disabled_models is not None:
-        catalog = getattr(request.app.state, "model_catalog", None)
-        connected = set(getattr(agent, "connected_providers", lambda: [])())
-        presets = [_preset_view(preset, catalog, connected) for preset in PRESETS]
         _validate_disabled(
-            body.disabled_models, presets, connected, body.provider, body.model, provided_key
+            body.disabled_models,
+            presets,
+            connected,
+            store.get().disabled_models,
+            body.provider,
+            body.model,
+            provided_key,
         )
+    # 缺省时也按新模型归一，避免设置页切模型后把旧档位写下去。
+    effort = (
+        body.reasoning_effort if body.reasoning_effort is not None else store.get().reasoning_effort
+    )
+    effort = effort.strip()
+    if effort and effort not in _model_efforts(presets, body.provider, body.model):
+        effort = ""
     applied = True
     try:
         # 未重填 Key 时由 agent 复用环境里的已保存 Key，保证换供应商/模型也能热切换。
@@ -153,7 +180,7 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
             body.model,
             body.base_url,
             provided_key,
-            reasoning_effort=body.reasoning_effort,
+            reasoning_effort=effort,
         )
     except ValueError as exc:
         # 没填新 Key 且环境里也没有时，仍保存选择并标记未配置；界面会提示补 Key。
@@ -166,7 +193,7 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
         provider=body.provider,
         model=model,
         base_url=body.base_url,
-        reasoning_effort=body.reasoning_effort,
+        reasoning_effort=effort,
         disabled_models=body.disabled_models,
         onboarded=body.onboarded,
     )
@@ -191,15 +218,20 @@ def test_connection(request: Request, body: TestBody) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - 测试失败要原样回界面
         logger.warning("LLM connection test failed: %s", type(exc).__name__)
         message = str(exc)
-        if body.api_key:
-            message = message.replace(body.api_key, "***")
+        for secret in (
+            body.api_key,
+            provider_keys.get(body.provider, ""),
+            getattr(agent, "llm_api_key", ""),
+        ):
+            if secret:
+                message = message.replace(secret, "***")
         return {"ok": False, "error": message}
     return {"ok": True, "error": ""}
 
 
 @router.post("/clear-key")
 def clear_key(request: Request, body: ClearKeyBody | None = None) -> dict[str, Any]:
-    """清空内存中的 Key，使后续保存/使用需要重新填写。"""
+    """清空内存映射中的 Key；已建立的客户端保留到下次切换。"""
     agent = _agent(request)
     if hasattr(agent, "clear_llm_key"):
         agent.clear_llm_key(body.provider if body else None)

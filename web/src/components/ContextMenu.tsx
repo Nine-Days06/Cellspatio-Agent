@@ -106,6 +106,7 @@ export function ContextMenu({
           <button
             type="button"
             role="menuitem"
+            title={item.label}
             disabled={item.disabled}
             data-danger={item.danger ? 'true' : undefined}
             aria-current={item.checked ? 'true' : undefined}

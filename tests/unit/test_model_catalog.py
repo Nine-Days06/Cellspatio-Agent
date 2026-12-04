@@ -13,6 +13,16 @@ _PAYLOAD = {
                 "reasoning_options": {"type": "effort", "values": ["none", "low", "high"]},
             },
             "gpt-4o": {"id": "gpt-4o", "name": "GPT-4o"},
+            "text-embedding-3-large": {
+                "id": "text-embedding-3-large",
+                "name": "Embedding",
+                "modalities": {"input": ["text"], "output": ["embedding"]},
+            },
+            "gpt-image-2": {
+                "id": "gpt-image-2",
+                "name": "Image",
+                "modalities": {"input": ["text"], "output": ["image"]},
+            },
         }
     },
     "zhipuai": {
@@ -36,6 +46,7 @@ def test_build_catalog_crops_unknown_providers_and_maps_efforts():
     assert openai["gpt-5.4"]["efforts"] == ["none", "low", "high"]
     assert openai["gpt-5.4"]["effort_param"] == "reasoning_effort"
     assert openai["gpt-4o"]["efforts"] == []
+    assert set(openai) == {"gpt-5.4", "gpt-4o"}
 
 
 def test_build_catalog_maps_toggle_to_on():

@@ -48,6 +48,10 @@ def build_catalog(payload: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
         for model_id, model in (provider.get("models") or {}).items():
             if not isinstance(model, dict):
                 continue
+            modalities = model.get("modalities")
+            outputs = modalities.get("output") if isinstance(modalities, dict) else None
+            if isinstance(outputs, list) and outputs and "text" not in outputs:
+                continue
             efforts, effort_param = _reasoning(model)
             models.append(
                 {
@@ -89,6 +93,7 @@ class ModelCatalog:
         return list(models) if models else None
 
     def refresh_in_background(self) -> None:
+        """缓存过期时起守护线程刷新，不阻塞请求。"""
         if not self._stale():
             return
         threading.Thread(target=self.refresh_now, name="models-dev-refresh", daemon=True).start()
@@ -117,12 +122,13 @@ class ModelCatalog:
     def _load_cache(self) -> None:
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            providers = payload.get("providers")
+            fetched_at = float(payload.get("fetched_at") or 0)
+        except (OSError, ValueError, TypeError):
             return
-        providers = payload.get("providers")
         if isinstance(providers, dict):
             self._providers = providers
-            self._fetched_at = float(payload.get("fetched_at") or 0)
+            self._fetched_at = fetched_at
 
     def _write_cache(self, providers: dict[str, list[dict[str, Any]]], fetched_at: float) -> None:
         try:

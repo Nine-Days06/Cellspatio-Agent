@@ -164,19 +164,76 @@ def test_llm_settings_save_switches_and_persists(tmp_path: Path, monkeypatch) ->
 
 
 def test_llm_reasoning_effort_round_trips(tmp_path: Path, monkeypatch) -> None:
-    client, ctx = _client(tmp_path, monkeypatch)
+    catalog = ModelCatalog(
+        tmp_path / "models_dev.json",
+        fetcher=lambda url: {
+            "openai": {
+                "models": {
+                    "gpt-5.4": {
+                        "id": "gpt-5.4",
+                        "name": "GPT-5.4",
+                        "reasoning_options": {"type": "effort", "values": ["low", "high"]},
+                    }
+                }
+            }
+        },
+    )
+    assert catalog.refresh_now() is True
+    client, ctx = _client(tmp_path, monkeypatch, catalog)
 
     response = client.put(
         "/api/llm/settings",
         headers=_AUTH,
-        json={"provider": "openai", "model": "gpt-4o", "reasoning_effort": " high "},
+        json={"provider": "openai", "model": "gpt-5.4", "reasoning_effort": " high "},
     )
 
     assert response.status_code == 200
     assert response.json()["reasoning_effort"] == "high"
-    assert ctx.efforts == [" high "]
+    assert ctx.efforts == ["high"]
     saved = LlmSettingsStore(tmp_path / "llm.json").get()
     assert saved.reasoning_effort == "high"
+
+
+def test_llm_clears_unsupported_reasoning_effort(tmp_path: Path, monkeypatch) -> None:
+    catalog = ModelCatalog(
+        tmp_path / "models_dev.json",
+        fetcher=lambda url: {
+            "openai": {
+                "models": {
+                    "gpt-5.4": {
+                        "id": "gpt-5.4",
+                        "reasoning_options": {"type": "effort", "values": ["low", "high"]},
+                    },
+                    "gpt-4o": {"id": "gpt-4o"},
+                }
+            }
+        },
+    )
+    assert catalog.refresh_now() is True
+    client, ctx = _client(tmp_path, monkeypatch, catalog)
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={"provider": "openai", "model": "gpt-5.4", "reasoning_effort": "max"},
+    )
+    assert response.json()["reasoning_effort"] == ""
+    assert ctx.efforts == [""]
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={"provider": "openai", "model": "gpt-5.4", "reasoning_effort": "high"},
+    )
+    assert response.json()["reasoning_effort"] == "high"
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={"provider": "openai", "model": "gpt-4o"},
+    )
+    assert response.json()["reasoning_effort"] == ""
+    assert ctx.efforts == ["", "high", ""]
 
 
 def test_llm_disabled_models_round_trip(tmp_path: Path, monkeypatch) -> None:
@@ -215,6 +272,35 @@ def test_llm_rejects_disabled_models_for_unconnected_provider(tmp_path: Path, mo
 
     assert response.status_code == 400
     assert "未连接" in response.json()["detail"]
+
+
+def test_llm_keeps_stale_disabled_entries_after_key_removal(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+    saved = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api_key": "sk-test",
+            "disabled_models": {"openai": ["gpt-4o-mini"]},
+        },
+    )
+    assert saved.status_code == 200
+    client.post("/api/llm/clear-key", headers=_AUTH, json={"provider": "openai"})
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={
+            "provider": "ollama",
+            "model": "llama3.2",
+            "disabled_models": {"openai": ["gpt-4o-mini"]},
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["disabled_models"] == {"openai": ["gpt-4o-mini"]}
 
 
 def test_llm_rejects_unknown_disabled_model(tmp_path: Path, monkeypatch) -> None:
@@ -265,6 +351,25 @@ def test_llm_test_reports_failure_without_raising(tmp_path: Path, monkeypatch) -
     assert response.status_code == 200
     assert response.json()["ok"] is False
     assert response.json()["error"]
+
+
+def test_llm_test_redacts_stored_provider_key(tmp_path: Path, monkeypatch) -> None:
+    client, ctx = _client(tmp_path, monkeypatch)
+    ctx.agent.llm_api_keys["openai"] = "sk-stored-secret"
+
+    def explode(*args: object) -> None:
+        raise RuntimeError("invalid key sk-stored-secret")
+
+    monkeypatch.setattr("src.api.routes_llm.build_llm_client", explode)
+    response = client.post(
+        "/api/llm/test",
+        headers=_AUTH,
+        json={"provider": "openai", "model": "gpt-4o"},
+    )
+
+    assert response.status_code == 200
+    assert "sk-stored-secret" not in response.text
+    assert "***" in response.json()["error"]
 
 
 def test_llm_save_without_key_still_applies_and_persists_onboarding(

@@ -79,9 +79,7 @@ class CellSpatioAgent:
         self.llm_configured = llm_configured
         # 推理强度是全局默认：持久化在 llm.json，按供应商预设决定参数样式。
         self.llm_reasoning_effort = settings.reasoning_effort
-        self.llm_effort_style = (find_preset(settings.provider or LLM_PROVIDER) or {}).get(
-            "effort_param", ""
-        )
+        self.llm_effort_style = self._effort_style(settings.provider or LLM_PROVIDER, llm_model)
 
         # 初始化各个组件
         self.intent_parser = IntentParser(llm_client=llm_client, model=llm_model)
@@ -276,6 +274,14 @@ class CellSpatioAgent:
             logger.warning("LLM client init failed, fallback to keyword/template: %s", e)
             return None, "gpt-4o-mini", False
 
+    def _effort_style(self, provider: str, model: str) -> str:
+        """按模型目录的能力决定参数样式；目录缺项时回退供应商预设。"""
+        catalog = getattr(self, "model_catalog", None)
+        for item in (catalog.models_for(provider) if catalog is not None else None) or []:
+            if item.get("id") == model:
+                return item.get("effort_param", "")
+        return (find_preset(provider) or {}).get("effort_param", "")
+
     def apply_llm(
         self,
         provider: str,
@@ -294,7 +300,7 @@ class CellSpatioAgent:
         self.llm_configured = True
         if reasoning_effort is not None:
             self.llm_reasoning_effort = reasoning_effort.strip()
-        self.llm_effort_style = (find_preset(provider) or {}).get("effort_param", "")
+        self.llm_effort_style = self._effort_style(provider, resolved)
         for component in (
             self.intent_parser,
             self.r_script_generator,

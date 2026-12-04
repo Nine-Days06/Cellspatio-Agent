@@ -120,6 +120,32 @@ describe('ComposerModelPicker', () => {
     )
   })
 
+  it('同供应商切换保留自定义 BaseURL，跨供应商用预设地址', async () => {
+    const custom = { ...view, base_url: 'http://localhost:8080/v1' }
+    vi.mocked(fetchLlmSettings).mockResolvedValue(custom)
+    vi.mocked(updateLlmSettings).mockImplementation(async (patch) => ({ ...custom, ...patch }))
+    render(<ComposerModelPicker />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '切换模型' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /GPT-5.4/ }))
+    await waitFor(() =>
+      expect(updateLlmSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ model: 'gpt-5.4', base_url: custom.base_url }),
+      ),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '切换模型' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /deepseek-chat/ }))
+    await waitFor(() =>
+      expect(updateLlmSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          provider: 'deepseek',
+          base_url: 'https://api.deepseek.com',
+        }),
+      ),
+    )
+  })
+
   it('选择强度立即提交', async () => {
     vi.mocked(fetchLlmSettings).mockResolvedValue({
       ...view,

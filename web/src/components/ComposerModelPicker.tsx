@@ -74,7 +74,8 @@ export function ComposerModelPicker() {
     void apply({
       provider: preset.id,
       model: model.id,
-      base_url: preset.base_url,
+      // 同供应商内切换模型不改动用户自定义的 BaseURL。
+      base_url: preset.id === data.provider ? data.base_url : preset.base_url,
       reasoning_effort: effort,
     })
   }
