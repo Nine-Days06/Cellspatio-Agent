@@ -23,13 +23,16 @@ function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
 
 function DialogOverlay({
   className,
+  motion = "default",
   ...props
-}: DialogPrimitive.Backdrop.Props) {
+}: DialogPrimitive.Backdrop.Props & { motion?: "default" | "instant" }) {
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/10 dark:bg-black/50 duration-[var(--motion-enter)] supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-black/10 dark:bg-black/50 supports-backdrop-filter:backdrop-blur-xs",
+        motion === "default" &&
+          "transition-opacity duration-[var(--motion-enter)] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0",
         className
       )}
       {...props}
@@ -41,18 +44,24 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  motion = "default",
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
+  motion?: "default" | "instant" | "custom"
 }) {
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay motion={motion === "instant" ? "instant" : "default"} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
           // 居中用 translate，动画只用 fade + scale：两者互不覆盖，结束后无残留 transform。
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-[var(--motion-enter)] outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-98 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-98",
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none sm:max-w-sm",
+          // transition 而非 keyframes：快速开关可中断续接，不从头重播。
+          motion === "default" &&
+            "transition-[opacity,scale] duration-[var(--motion-enter)] ease-[var(--motion-ease-enter)] data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0 data-[ending-style]:ease-[var(--motion-ease)]",
+          motion === "instant" && "duration-0",
           className
         )}
         {...props}

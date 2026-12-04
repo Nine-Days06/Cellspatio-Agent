@@ -1127,6 +1127,7 @@ export function Sidebar({
           </DialogTrigger>
         </div>
         <DialogContent
+          motion="custom"
           className={cn(
             'sidebar-drawer inset-y-0 left-0 top-0 flex h-dvh w-[min(320px,calc(100%-2rem))] max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none bg-muted p-0 sm:max-w-none [&>[data-slot=dialog-close]]:size-11',
             mobileClosing && 'sidebar-drawer-out',

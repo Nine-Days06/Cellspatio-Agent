@@ -48,17 +48,19 @@ describe('Dialog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('弹窗与遮罩统一 160ms、0.98 缩放，居中位移独立于动画', () => {
+  it('弹窗与遮罩用可中断过渡（160ms、0.98 缩放），居中位移独立于动画', () => {
     render(<Harness />)
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
 
     const dialog = screen.getByRole('dialog')
-    expect(dialog.className).toContain('data-open:zoom-in-98')
-    expect(dialog.className).not.toContain('zoom-in-95')
+    expect(dialog.className).toContain('transition-[opacity,scale]')
+    expect(dialog.className).toContain('data-[starting-style]:scale-[0.98]')
+    expect(dialog.className).not.toContain('animate-in')
     expect(dialog.className).toContain('-translate-x-1/2')
     expect(dialog.className).toContain('-translate-y-1/2')
 
     const overlay = document.querySelector('[data-slot="dialog-overlay"]')
-    expect(overlay?.className).toContain('data-open:fade-in-0')
+    expect(overlay?.className).toContain('transition-opacity')
+    expect(overlay?.className).not.toContain('animate-in')
   })
 })
