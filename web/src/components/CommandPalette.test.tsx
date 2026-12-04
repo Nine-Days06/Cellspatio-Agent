@@ -34,7 +34,7 @@ describe('CommandPalette', () => {
     listProjectsMock.mockResolvedValue({ projects: [] })
     openPalette()
     const dialog = screen.getByRole('dialog')
-    expect(dialog.className).toContain('duration-0')
+    expect(dialog.className).toContain('dialog-instant')
     expect(dialog.className).not.toContain('animate-in')
     const overlay = document.querySelector('[data-slot="dialog-overlay"]')
     expect(overlay?.className).not.toContain('transition-opacity')

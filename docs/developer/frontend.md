@@ -62,7 +62,9 @@
 - 动效统一用 `web/src/index.css` 的 `--motion-*` 令牌与 `motion-*` 语义类，只动
   `opacity`/`transform`；组件不写内联动画，也不引运行时动画库。JS 里需要时长或
   reduced-motion 判断时用 `web/src/lib/motion.ts`（`MOTION_MS` / `prefersReducedMotion`），
-  不要重复匹配 `matchMedia`。新增语义类或令牌时同步本节。
+  不要重复匹配 `matchMedia`。新增语义类或令牌时同步本节。弹窗用
+  `.dialog-backdrop-motion` / `.dialog-popup-motion` / `.dialog-instant` 三个语义类；
+  reduced-motion 只关位移/缩放/旋转，保留透明度与颜色过渡。
 
 ## 构建与测试
 

@@ -31,14 +31,19 @@ function DialogOverlay({
       data-slot="dialog-overlay"
       className={cn(
         "fixed inset-0 isolate z-50 bg-black/10 dark:bg-black/50 supports-backdrop-filter:backdrop-blur-xs",
-        motion === "default" &&
-          "transition-opacity duration-[var(--motion-enter)] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0",
+        motion === "instant" ? "dialog-instant" : "dialog-backdrop-motion",
         className
       )}
       {...props}
     />
   )
 }
+
+const popupMotionClass = {
+  default: "dialog-popup-motion",
+  instant: "dialog-instant",
+  none: "",
+} as const
 
 function DialogContent({
   className,
@@ -48,7 +53,7 @@ function DialogContent({
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
-  motion?: "default" | "instant" | "custom"
+  motion?: keyof typeof popupMotionClass
 }) {
   return (
     <DialogPortal>
@@ -58,10 +63,7 @@ function DialogContent({
         className={cn(
           // 居中用 translate，动画只用 fade + scale：两者互不覆盖，结束后无残留 transform。
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none sm:max-w-sm",
-          // transition 而非 keyframes：快速开关可中断续接，不从头重播。
-          motion === "default" &&
-            "transition-[opacity,scale] duration-[var(--motion-enter)] ease-[var(--motion-ease-enter)] data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0 data-[ending-style]:ease-[var(--motion-ease)]",
-          motion === "instant" && "duration-0",
+          popupMotionClass[motion],
           className
         )}
         {...props}

@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource/ibm-plex-sans/400.css";
 @import "@fontsource/ibm-plex-sans/500.css";
@@ -36,9 +35,7 @@
   --workspace-gutter: clamp(1.25rem, 3vw, 2.25rem);
   /* 动效语言：基础档位 + spec 场景预算表里的三个高频时长。 */
   --motion-fast: 120ms;
-  --motion-base: 180ms;
   --motion-slow: 240ms;
-  --motion-page: 200ms;
   --motion-enter: 160ms;
   --motion-hint: 140ms;
   --motion-blink: 1s;
@@ -144,7 +141,7 @@ body {
 .motion-icon { animation: motion-icon-in var(--motion-fast) var(--motion-ease-enter) backwards; }
 .motion-caret { animation: motion-caret var(--motion-blink) steps(1, end) infinite; }
 .motion-shimmer { animation: motion-shimmer var(--motion-shimmer) linear infinite; }
-/* 折叠走 grid-template-rows 会触发布局；长列表/思考条压到 120ms，缩短可感知的布局过渡。 */
+/* 折叠走 grid-template-rows 会触发布局；当前使用者（侧栏分组、思考条）都是长内容，压到 120ms。 */
 .motion-collapse { display: grid; transition: grid-template-rows var(--motion-fast) var(--motion-ease); }
 .motion-collapse-panel { display: grid; transition: grid-template-rows var(--motion-fast) var(--motion-ease); }
 .motion-collapse > *, .motion-collapse-panel > * { min-height: 0; overflow: hidden; }
@@ -157,7 +154,20 @@ body {
     scale var(--motion-fast) var(--motion-ease);
 }
 
-.motion-press:active:not(:disabled) { scale: 0.98; }
+.motion-press:active:not(:disabled):not([aria-haspopup]) { scale: 0.98; }
+/* 弹窗：transition 而非 keyframes，快速开关可中断续接、不从头重播。 */
+.dialog-backdrop-motion { transition: opacity var(--motion-enter) var(--motion-ease); }
+.dialog-popup-motion {
+  transition:
+    opacity var(--motion-enter) var(--motion-ease-enter),
+    scale var(--motion-enter) var(--motion-ease-enter);
+}
+.dialog-backdrop-motion[data-starting-style],
+.dialog-backdrop-motion[data-ending-style] { opacity: 0; }
+.dialog-popup-motion[data-starting-style],
+.dialog-popup-motion[data-ending-style] { opacity: 0; scale: 0.98; }
+.dialog-popup-motion[data-ending-style] { transition-timing-function: var(--motion-ease); }
+.dialog-instant { transition: none; }
 /* 只在用户点击切换主题时临时启用，避免首屏加载出现颜色渐变。 */
 html.theme-transition body {
   transition:
@@ -167,7 +177,7 @@ html.theme-transition body {
 /* 悬浮层（如「回到最新内容」）：opacity + scale 过渡，hidden 态不可点、不可聚焦。 */
 .motion-float { transition: opacity var(--motion-enter) var(--motion-ease), scale var(--motion-enter) var(--motion-ease); }
 .motion-float-hidden { opacity: 0; scale: 0.96; pointer-events: none; }
-/* 手机侧栏：覆盖弹窗自带的居中/缩放动画，只驱动 translate 滑入滑出。 */
+/* 手机侧栏：独立驱动 translate 滑入滑出，不叠加弹窗动画。 */
 .sidebar-drawer[data-open] { animation: drawer-in var(--motion-slow) var(--motion-ease-enter) backwards; }
 .sidebar-drawer[data-open].sidebar-drawer-out { animation: drawer-out var(--motion-enter) var(--motion-ease) forwards; }
 /* 证据来源、检索原文与运行环境：箭头 120ms 旋转、展开内容 140ms 淡入；不做高度动画，图表与数据更新不参与。 */
@@ -308,14 +318,15 @@ html.theme-transition body {
   /* 折叠、按压、悬浮层的位移/缩放瞬时完成，颜色与透明度过渡保留。 */
   .motion-collapse,
   .motion-collapse-panel,
-  .transition-transform { transition: none !important; }
+  .transition-transform,
+  :is(.evidence-sources, .evidence-source, .evidence-item, .workspace-sidebar details) > summary::after { transition: none !important; }
   .motion-press { transition-property: color, background-color, border-color, opacity !important; }
-  .motion-press:active:not(:disabled) { scale: none !important; }
+  .motion-press:active:not(:disabled):not([aria-haspopup]) { scale: none !important; }
   .motion-float { transition-property: opacity !important; }
   .motion-float-hidden { scale: none !important; }
   /* 弹窗只淡入淡出，不缩放。 */
-  [data-slot="dialog-content"] { transition-property: opacity !important; }
-  [data-slot="dialog-content"][data-starting-style],
-  [data-slot="dialog-content"][data-ending-style] { scale: none !important; }
+  .dialog-popup-motion { transition-property: opacity !important; }
+  .dialog-popup-motion[data-starting-style],
+  .dialog-popup-motion[data-ending-style] { scale: none !important; }
   *, *::before, *::after { scroll-behavior: auto !important; }
 }

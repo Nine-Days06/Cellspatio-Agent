@@ -53,14 +53,13 @@ describe('Dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
 
     const dialog = screen.getByRole('dialog')
-    expect(dialog.className).toContain('transition-[opacity,scale]')
-    expect(dialog.className).toContain('data-[starting-style]:scale-[0.98]')
+    expect(dialog.className).toContain('dialog-popup-motion')
     expect(dialog.className).not.toContain('animate-in')
     expect(dialog.className).toContain('-translate-x-1/2')
     expect(dialog.className).toContain('-translate-y-1/2')
 
     const overlay = document.querySelector('[data-slot="dialog-overlay"]')
-    expect(overlay?.className).toContain('transition-opacity')
+    expect(overlay?.className).toContain('dialog-backdrop-motion')
     expect(overlay?.className).not.toContain('animate-in')
   })
 })
