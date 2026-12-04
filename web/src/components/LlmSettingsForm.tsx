@@ -35,7 +35,7 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
     const preset = presets.find((item) => item.id === next)
     if (preset) {
       setBaseUrl(preset.base_url)
-      setModel(preset.models[0] ?? '')
+      setModel(preset.models[0]?.id ?? '')
     }
   }
 
@@ -122,8 +122,8 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
           placeholder="可手填或选择预设模型"
         />
         <datalist id="llm-model-options">
-          {(activePreset?.models ?? []).map((name) => (
-            <option key={name} value={name} />
+          {(activePreset?.models ?? []).map((item) => (
+            <option key={item.id} value={item.id} />
           ))}
         </datalist>
       </label>

@@ -54,6 +54,7 @@ def _view(request: Request) -> dict[str, Any]:
     """对外视图：不回传密钥，只回显是否已配置。"""
     settings = _store(request).get()
     agent = _agent(request)
+    catalog = getattr(request.app.state, "model_catalog", None)
     return {
         "provider": settings.provider,
         "model": settings.model,
@@ -61,7 +62,30 @@ def _view(request: Request) -> dict[str, Any]:
         "reasoning_effort": settings.reasoning_effort,
         "onboarded": settings.onboarded,
         "configured": bool(getattr(agent, "llm_configured", False)),
-        "presets": PRESETS,
+        "presets": [_preset_view(preset, catalog) for preset in PRESETS],
+    }
+
+
+def _preset_view(preset: dict[str, Any], catalog: Any) -> dict[str, Any]:
+    """模型对象化：目录有数据用目录，否则回退静态清单（无档位）。"""
+    models = catalog.models_for(preset["id"]) if catalog is not None else None
+    if not models:
+        models = [
+            {
+                "id": name,
+                "name": name,
+                "efforts": [],
+                "effort_param": preset.get("effort_param", ""),
+            }
+            for name in preset.get("models", [])
+        ]
+    return {
+        "id": preset["id"],
+        "label": preset["label"],
+        "client": preset["client"],
+        "base_url": preset["base_url"],
+        "effort_param": preset.get("effort_param", ""),
+        "models": models,
     }
 
 

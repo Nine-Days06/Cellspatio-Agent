@@ -13,6 +13,7 @@
 | `src/ui/` | SQLite 会话/工作区/账户存储、会话标题来源与自动命名（`session_title.py`）、确认流程、阶段生命周期、到期清理与占用管理 |
 | `src/knowledge/` | LightRAG 封装、PG 存储、知识导入与问答、Ollama 运行时；桌面本地 SQLite/FTS5 库、后端切换与远程令牌 |
 | `src/llm_settings.py` | 桌面/本地 LLM 供应商预设、客户端构造与 `llm.json` 持久化（不含密钥） |
+| `src/model_catalog.py` | models.dev 模型目录：启动读缓存、24 小时后台刷新、失败回退静态预设 |
 | `src/evidence/` | 本地证据卡、公共证据治理、账号与远程客户端 |
 | `src/public_api/` | 独立公共证据 HTTP 服务与无构建静态页 |
 | `src/data/` | GEO/KEGG/UniProt/Reactome/HPA fetcher、基因映射、10x 校验 |

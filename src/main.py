@@ -40,6 +40,7 @@ from src.knowledge.llm_factory import build_embedding_func, build_llm_func
 from src.knowledge.local_library import LocalKnowledgeLibrary, default_library_path
 from src.knowledge.settings import KnowledgeSettingsStore
 from src.llm_settings import LlmSettingsStore, build_llm_client, find_preset
+from src.model_catalog import ModelCatalog
 from src.skills.loader import SkillLoader
 from src.skills.registry import SkillRegistry
 from src.ui.analysis_roots import AnalysisRoots
@@ -57,6 +58,8 @@ class CellSpatioAgent:
 
         # 模型设置：桌面端由界面写入 llm.json，密钥来自环境变量；缺失时回退关键词/模板。
         self.llm_settings_store = LlmSettingsStore()
+        # models.dev 目录只在桌面 API 启动后后台刷新；这里同步读旧缓存，不阻塞启动。
+        self.model_catalog = ModelCatalog()
         # 会话内保存的 Key 只留内存，供后续切供应商/模型时复用；不落盘。
         self.llm_api_key = os.environ.get("CELLSPATIO_LLM_API_KEY", "").strip()
         llm_client, llm_model, llm_configured = self._initial_llm()

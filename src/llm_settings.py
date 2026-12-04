@@ -19,6 +19,7 @@ PRESETS: list[dict[str, Any]] = [
         "client": "zhipuai",
         "base_url": "",
         "effort_param": "thinking",
+        "models_dev_id": "zhipuai",
         "models": ["glm-4-flash", "glm-4-plus", "glm-4-air", "glm-4.6"],
     },
     {
@@ -26,6 +27,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "DeepSeek",
         "client": "openai",
         "base_url": "https://api.deepseek.com",
+        "models_dev_id": "deepseek",
         "models": ["deepseek-chat", "deepseek-reasoner"],
     },
     {
@@ -34,6 +36,7 @@ PRESETS: list[dict[str, Any]] = [
         "client": "openai",
         "base_url": "https://api.openai.com/v1",
         "effort_param": "reasoning_effort",
+        "models_dev_id": "openai",
         "models": ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini"],
     },
     {
@@ -41,6 +44,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "Moonshot Kimi",
         "client": "openai",
         "base_url": "https://api.moonshot.cn/v1",
+        "models_dev_id": "moonshotai",
         "models": ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
     },
     {
@@ -48,6 +52,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "阿里云百炼 Qwen",
         "client": "openai",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "models_dev_id": "alibaba",
         "models": ["qwen-max", "qwen-plus", "qwen-turbo", "qwen-long"],
     },
     {
@@ -55,6 +60,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "硅基流动 SiliconFlow",
         "client": "openai",
         "base_url": "https://api.siliconflow.cn/v1",
+        "models_dev_id": "siliconflow",
         "models": [
             "deepseek-ai/DeepSeek-V3",
             "Qwen/Qwen2.5-72B-Instruct",
@@ -66,6 +72,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "MiniMax",
         "client": "openai",
         "base_url": "https://api.minimax.chat/v1",
+        "models_dev_id": "minimax",
         "models": ["MiniMax-Text-01"],
     },
     {
@@ -73,6 +80,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "OpenRouter",
         "client": "openai",
         "base_url": "https://openrouter.ai/api/v1",
+        "models_dev_id": "openrouter",
         "models": [
             "openai/gpt-4o",
             "anthropic/claude-3.5-sonnet",
@@ -85,6 +93,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "Groq",
         "client": "openai",
         "base_url": "https://api.groq.com/openai/v1",
+        "models_dev_id": "groq",
         "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
     },
     {
@@ -92,6 +101,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "Together AI",
         "client": "openai",
         "base_url": "https://api.together.xyz/v1",
+        "models_dev_id": "togetherai",
         "models": [
             "meta-llama/Llama-3.3-70B-Instruct-Turbo",
             "Qwen/Qwen2.5-72B-Instruct-Turbo",
@@ -102,6 +112,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "Fireworks AI",
         "client": "openai",
         "base_url": "https://api.fireworks.ai/inference/v1",
+        "models_dev_id": "fireworks-ai",
         "models": ["accounts/fireworks/models/llama-v3p3-70b-instruct"],
     },
     {
@@ -109,6 +120,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "本地 Ollama",
         "client": "openai",
         "base_url": "http://localhost:11434/v1",
+        "requires_key": False,
         "models": ["llama3.1", "qwen2.5", "deepseek-r1"],
     },
     {

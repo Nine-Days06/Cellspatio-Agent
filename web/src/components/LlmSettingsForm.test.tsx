@@ -11,8 +11,22 @@ const view = {
   onboarded: true,
   configured: true,
   presets: [
-    { id: 'zhipu', label: '智谱', base_url: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-4-flash'] },
-    { id: 'deepseek', label: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', models: ['deepseek-chat'] },
+    {
+      id: 'zhipu',
+      label: '智谱',
+      client: 'zhipuai',
+      base_url: 'https://open.bigmodel.cn/api/paas/v4',
+      effort_param: 'thinking',
+      models: [{ id: 'glm-4-flash', name: 'glm-4-flash', efforts: [], effort_param: '' }],
+    },
+    {
+      id: 'deepseek',
+      label: 'DeepSeek',
+      client: 'openai',
+      base_url: 'https://api.deepseek.com/v1',
+      effort_param: '',
+      models: [{ id: 'deepseek-chat', name: 'deepseek-chat', efforts: [], effort_param: '' }],
+    },
   ],
 }
 

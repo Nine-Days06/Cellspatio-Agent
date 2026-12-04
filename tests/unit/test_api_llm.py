@@ -10,17 +10,21 @@ from fastapi.testclient import TestClient
 from src.api.app import create_app
 from src.llm_settings import LlmSettingsStore
 from src.main import CellSpatioAgent
+from src.model_catalog import ModelCatalog
 from tests.unit.fakes import FakeAgent
 
 _AUTH = {"Authorization": "Bearer host-token"}
 
 
-def _client(tmp_path: Path, monkeypatch) -> tuple[TestClient, SimpleNamespace]:
+def _client(
+    tmp_path: Path, monkeypatch, catalog: ModelCatalog | None = None
+) -> tuple[TestClient, SimpleNamespace]:
     """构造桌面客户端；设置文件放临时目录，避免污染用户数据。"""
     monkeypatch.setenv("CELLSPATIO_DESKTOP", "1")
     monkeypatch.setenv("CELLSPATIO_HOST_TOKEN", "host-token")
     agent = FakeAgent()
     agent.llm_settings_store = LlmSettingsStore(tmp_path / "llm.json")
+    agent.model_catalog = catalog
     agent.llm_configured = False
     switched: list[tuple[str, str]] = []
     efforts: list[str | None] = []
@@ -54,6 +58,51 @@ def test_llm_settings_expose_presets(tmp_path: Path, monkeypatch) -> None:
     providers = {preset["id"] for preset in body["presets"]}
     assert {"zhipu", "openai", "deepseek", "custom"} <= providers
     assert "api_key" not in body
+
+
+def test_llm_presets_fall_back_to_static_models(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+
+    body = client.get("/api/llm/settings", headers=_AUTH).json()
+
+    openai = next(preset for preset in body["presets"] if preset["id"] == "openai")
+    assert openai["models"][0] == {
+        "id": "gpt-4o",
+        "name": "gpt-4o",
+        "efforts": [],
+        "effort_param": "reasoning_effort",
+    }
+
+
+def test_llm_presets_use_catalog_model_capabilities(tmp_path: Path, monkeypatch) -> None:
+    catalog = ModelCatalog(
+        tmp_path / "models_dev.json",
+        fetcher=lambda url: {
+            "openai": {
+                "models": {
+                    "gpt-5.4": {
+                        "id": "gpt-5.4",
+                        "name": "GPT-5.4",
+                        "reasoning_options": {"type": "effort", "values": ["low", "high"]},
+                    }
+                }
+            }
+        },
+    )
+    assert catalog.refresh_now() is True
+    client, _ = _client(tmp_path, monkeypatch, catalog)
+
+    body = client.get("/api/llm/settings", headers=_AUTH).json()
+
+    openai = next(preset for preset in body["presets"] if preset["id"] == "openai")
+    assert openai["models"] == [
+        {
+            "id": "gpt-5.4",
+            "name": "GPT-5.4",
+            "efforts": ["low", "high"],
+            "effort_param": "reasoning_effort",
+        }
+    ]
 
 
 def test_llm_settings_save_switches_and_persists(tmp_path: Path, monkeypatch) -> None:
