@@ -34,6 +34,12 @@ class TestBody(BaseModel):
     api_key: str = ""
 
 
+class ClearKeyBody(BaseModel):
+    """清除指定供应商的 Key；缺省清空全部。"""
+
+    provider: str | None = None
+
+
 def _agent(request: Request) -> Any:
     """取应用持有的 agent；缺失即 404。"""
     agent = getattr(request.app.state, "agent", None)
@@ -55,6 +61,7 @@ def _view(request: Request) -> dict[str, Any]:
     settings = _store(request).get()
     agent = _agent(request)
     catalog = getattr(request.app.state, "model_catalog", None)
+    connected = set(getattr(agent, "connected_providers", lambda: [])())
     return {
         "provider": settings.provider,
         "model": settings.model,
@@ -62,11 +69,12 @@ def _view(request: Request) -> dict[str, Any]:
         "reasoning_effort": settings.reasoning_effort,
         "onboarded": settings.onboarded,
         "configured": bool(getattr(agent, "llm_configured", False)),
-        "presets": [_preset_view(preset, catalog) for preset in PRESETS],
+        "connected": sorted(connected),
+        "presets": [_preset_view(preset, catalog, connected) for preset in PRESETS],
     }
 
 
-def _preset_view(preset: dict[str, Any], catalog: Any) -> dict[str, Any]:
+def _preset_view(preset: dict[str, Any], catalog: Any, connected: set[str]) -> dict[str, Any]:
     """模型对象化：目录有数据用目录，否则回退静态清单（无档位）。"""
     models = catalog.models_for(preset["id"]) if catalog is not None else None
     if not models:
@@ -86,6 +94,7 @@ def _preset_view(preset: dict[str, Any], catalog: Any) -> dict[str, Any]:
         "base_url": preset["base_url"],
         "effort_param": preset.get("effort_param", ""),
         "models": models,
+        "connected": preset["id"] in connected,
     }
 
 
@@ -134,7 +143,10 @@ def update_settings(request: Request, body: SettingsBody) -> dict[str, Any]:
 def test_connection(request: Request, body: TestBody) -> dict[str, Any]:
     """用给定参数发一次最小补全，验证密钥与地址可用。"""
     agent = _agent(request)
-    api_key = body.api_key or getattr(agent, "llm_api_key", "")
+    provider_keys = getattr(agent, "llm_api_keys", {})
+    api_key = (
+        body.api_key or provider_keys.get(body.provider, "") or getattr(agent, "llm_api_key", "")
+    )
     try:
         client, model = build_llm_client(body.provider, body.model, body.base_url, api_key)
         client.chat.completions.create(
@@ -152,9 +164,9 @@ def test_connection(request: Request, body: TestBody) -> dict[str, Any]:
 
 
 @router.post("/clear-key")
-def clear_key(request: Request) -> dict[str, Any]:
+def clear_key(request: Request, body: ClearKeyBody | None = None) -> dict[str, Any]:
     """清空内存中的 Key，使后续保存/使用需要重新填写。"""
     agent = _agent(request)
     if hasattr(agent, "clear_llm_key"):
-        agent.clear_llm_key()
+        agent.clear_llm_key(body.provider if body else None)
     return _view(request)

@@ -680,6 +680,7 @@ export interface LlmPreset {
   base_url: string
   effort_param: 'reasoning_effort' | 'thinking' | ''
   models: LlmModel[]
+  connected: boolean
 }
 
 export interface LlmSettingsView {
@@ -688,5 +689,6 @@ export interface LlmSettingsView {
   base_url: string
   onboarded: boolean
   configured: boolean
+  connected: string[]
   presets: LlmPreset[]
 }

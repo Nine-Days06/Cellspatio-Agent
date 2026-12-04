@@ -134,10 +134,56 @@ PRESETS: list[dict[str, Any]] = [
 
 PRESET_MAP = {preset["id"]: preset for preset in PRESETS}
 
+# 环境变量里已有的 Key 同样视为已连接，方便本地/服务端配置。
+KEY_ENV_VARS: dict[str, tuple[str, ...]] = {
+    "zhipu": ("ZHIPU_API_KEY", "ZHIPUAI_API_KEY"),
+    "deepseek": ("DEEPSEEK_API_KEY",),
+    "openai": ("OPENAI_API_KEY",),
+    "moonshot": ("MOONSHOT_API_KEY",),
+    "dashscope": ("DASHSCOPE_API_KEY",),
+    "siliconflow": ("SILICONFLOW_API_KEY",),
+    "minimax": ("MINIMAX_API_KEY",),
+    "openrouter": ("OPENROUTER_API_KEY",),
+    "groq": ("GROQ_API_KEY",),
+    "together": ("TOGETHER_API_KEY",),
+    "fireworks": ("FIREWORKS_API_KEY",),
+}
+
 
 def find_preset(provider: str) -> dict[str, Any] | None:
     """按 id 取供应商预设；未知返回 None（视为自定义 OpenAI 兼容）。"""
     return PRESET_MAP.get((provider or "").strip())
+
+
+def provider_keys_from_env() -> dict[str, str]:
+    """收集各供应商环境变量中的 Key；空值不占位。"""
+    keys: dict[str, str] = {}
+    for provider, names in KEY_ENV_VARS.items():
+        value = next(
+            (os.environ[name].strip() for name in names if os.environ.get(name, "").strip()),
+            "",
+        )
+        if value:
+            keys[provider] = value
+    return keys
+
+
+def injected_provider_keys() -> dict[str, str]:
+    """桌面 sidecar 注入的 JSON Map；格式错误按未注入处理。"""
+    raw = os.environ.get("CELLSPATIO_LLM_KEYS", "").strip()
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {
+        str(provider): str(key)
+        for provider, key in payload.items()
+        if str(provider).strip() and str(key).strip()
+    }
 
 
 def build_llm_client(provider: str, model: str, base_url: str, api_key: str) -> tuple[Any, str]:

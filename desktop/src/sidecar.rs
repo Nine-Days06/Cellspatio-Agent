@@ -38,6 +38,7 @@ pub struct LaunchSpec {
 impl LaunchSpec {
     /// 构造 sidecar 命令；测试可直接检查注入的环境变量。
     pub fn command(&self) -> Command {
+        crate::migrate_legacy_llm_key(&self.data_dir);
         let mut command = Command::new(&self.python);
         if self.args.is_empty() {
             command.arg("-m").arg("src.api");
@@ -58,6 +59,17 @@ impl LaunchSpec {
             .stderr(Stdio::piped());
         if let Some(r_home) = &self.r_home {
             command.env("R_HOME", r_home);
+        }
+        let keys = crate::llm_keys();
+        if !keys.is_empty() {
+            let map: serde_json::Map<String, serde_json::Value> = keys
+                .into_iter()
+                .map(|(provider, key)| (provider, serde_json::Value::String(key)))
+                .collect();
+            command.env(
+                "CELLSPATIO_LLM_KEYS",
+                serde_json::Value::Object(map).to_string(),
+            );
         }
         if let Some(key) = crate::llm_key() {
             command.env("CELLSPATIO_LLM_API_KEY", key);

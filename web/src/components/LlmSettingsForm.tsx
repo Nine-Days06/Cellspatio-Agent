@@ -45,7 +45,7 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
     setNotice('')
     try {
       if (desktop && apiKey.trim()) {
-        await desktopInvoke('save_llm_key', { key: apiKey.trim() })
+        await desktopInvoke('save_llm_key', { provider, key: apiKey.trim() })
       }
       const updated = await updateLlmSettings({
         provider,
@@ -83,7 +83,7 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
     if (!desktop) return
     setBusy(true)
     try {
-      await desktopInvoke('clear_llm_key')
+      await desktopInvoke('clear_llm_key', { provider })
       setView(await clearLlmKey())
       setNotice('已清除系统凭据库中的 Key')
     } catch (err) {
@@ -105,7 +105,7 @@ export function LlmSettingsForm({ onSaved }: { onSaved?: (view: LlmSettingsView)
         >
           {presets.map((preset) => (
             <option key={preset.id} value={preset.id}>
-              {preset.label}
+              {preset.connected ? `${preset.label} · 已连接` : preset.label}
             </option>
           ))}
         </select>

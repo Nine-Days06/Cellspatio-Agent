@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from src.api.app import create_app
-from src.llm_settings import LlmSettingsStore
+from src.llm_settings import PRESETS, LlmSettingsStore
 from src.main import CellSpatioAgent
 from src.model_catalog import ModelCatalog
 from tests.unit.fakes import FakeAgent
@@ -25,6 +25,12 @@ def _client(
     agent = FakeAgent()
     agent.llm_settings_store = LlmSettingsStore(tmp_path / "llm.json")
     agent.model_catalog = catalog
+    agent.llm_api_keys = {}
+    agent.connected_providers = lambda: [
+        preset["id"]
+        for preset in PRESETS
+        if not preset.get("requires_key", True) or preset["id"] in agent.llm_api_keys
+    ]
     agent.llm_configured = False
     switched: list[tuple[str, str]] = []
     efforts: list[str | None] = []
@@ -38,10 +44,20 @@ def _client(
     ) -> None:
         switched.append((provider, model))
         efforts.append(reasoning_effort)
+        if api_key:
+            agent.llm_api_keys[provider] = api_key
         agent.llm_model = model or "resolved"
         agent.llm_configured = True
 
     agent.apply_llm = apply_llm
+
+    def clear_llm_key(provider: str | None = None) -> None:
+        if provider:
+            agent.llm_api_keys.pop(provider, None)
+        else:
+            agent.llm_api_keys.clear()
+
+    agent.clear_llm_key = clear_llm_key
     return TestClient(create_app(agent)), SimpleNamespace(
         agent=agent, switched=switched, efforts=efforts
     )
@@ -103,6 +119,31 @@ def test_llm_presets_use_catalog_model_capabilities(tmp_path: Path, monkeypatch)
             "effort_param": "reasoning_effort",
         }
     ]
+
+
+def test_llm_connected_providers_exclude_keyless_and_never_leak_keys(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, ctx = _client(tmp_path, monkeypatch)
+    ctx.agent.llm_api_keys["deepseek"] = "sk-secret"
+
+    response = client.get("/api/llm/settings", headers=_AUTH)
+
+    body = response.json()
+    assert set(body["connected"]) == {"deepseek", "ollama"}
+    deepseek = next(preset for preset in body["presets"] if preset["id"] == "deepseek")
+    assert deepseek["connected"] is True
+    assert "sk-secret" not in response.text
+
+
+def test_llm_clear_key_only_targets_provider(tmp_path: Path, monkeypatch) -> None:
+    client, ctx = _client(tmp_path, monkeypatch)
+    ctx.agent.llm_api_keys.update({"deepseek": "sk-a", "openai": "sk-b"})
+
+    response = client.post("/api/llm/clear-key", headers=_AUTH, json={"provider": "deepseek"})
+
+    assert set(response.json()["connected"]) == {"openai", "ollama"}
+    assert ctx.agent.llm_api_keys == {"openai": "sk-b"}
 
 
 def test_llm_settings_save_switches_and_persists(tmp_path: Path, monkeypatch) -> None:
@@ -200,6 +241,7 @@ def test_apply_llm_reuses_in_memory_key(monkeypatch) -> None:
     """首次保存 Key 后未重启时，留空再保存应复用内存中的 Key。"""
     agent = CellSpatioAgent.__new__(CellSpatioAgent)
     agent.llm_api_key = "sk-memory"
+    agent.llm_api_keys = {}
     for name in (
         "intent_parser",
         "r_script_generator",
@@ -221,10 +263,50 @@ def test_apply_llm_reuses_in_memory_key(monkeypatch) -> None:
     assert agent.llm_configured is True
 
 
+def test_apply_llm_prefers_provider_key_then_legacy(monkeypatch) -> None:
+    """每个供应商先用自己的 Key，找不到再回退旧版单 Key。"""
+    agent = CellSpatioAgent.__new__(CellSpatioAgent)
+    agent.llm_api_key = "sk-legacy"
+    agent.llm_api_keys = {"deepseek": "sk-deep"}
+    for name in (
+        "intent_parser",
+        "r_script_generator",
+        "result_explainer",
+        "code_repairer",
+        "agent_runtime",
+    ):
+        setattr(agent, name, SimpleNamespace())
+    captured: list[str] = []
+
+    def fake_build(provider: str, model: str, base_url: str, api_key: str):
+        captured.append(api_key)
+        return object(), model or "resolved"
+
+    monkeypatch.setattr("src.main.build_llm_client", fake_build)
+
+    agent.apply_llm("deepseek", "deepseek-chat")
+    agent.apply_llm("openai", "gpt-4o")
+
+    assert captured == ["sk-deep", "sk-legacy"]
+
+
+def test_connected_providers_counts_keyless_and_can_clear_one() -> None:
+    agent = CellSpatioAgent.__new__(CellSpatioAgent)
+    agent.llm_api_keys = {"openai": "sk"}
+    agent.llm_api_key = ""
+
+    assert agent.connected_providers() == ["openai", "ollama"]
+
+    agent.clear_llm_key("openai")
+
+    assert agent.connected_providers() == ["ollama"]
+
+
 def test_apply_llm_syncs_reasoning_effort_to_runtime(monkeypatch) -> None:
     """保存强度后运行时立即使用；参数样式由供应商预设决定。"""
     agent = CellSpatioAgent.__new__(CellSpatioAgent)
     agent.llm_api_key = "sk"
+    agent.llm_api_keys = {}
     for name in (
         "intent_parser",
         "r_script_generator",

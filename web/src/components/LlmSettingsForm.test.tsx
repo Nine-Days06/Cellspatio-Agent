@@ -10,6 +10,7 @@ const view = {
   base_url: 'https://open.bigmodel.cn/api/paas/v4',
   onboarded: true,
   configured: true,
+  connected: ['zhipu'],
   presets: [
     {
       id: 'zhipu',
@@ -18,6 +19,7 @@ const view = {
       base_url: 'https://open.bigmodel.cn/api/paas/v4',
       effort_param: 'thinking',
       models: [{ id: 'glm-4-flash', name: 'glm-4-flash', efforts: [], effort_param: '' }],
+      connected: true,
     },
     {
       id: 'deepseek',
@@ -26,6 +28,7 @@ const view = {
       base_url: 'https://api.deepseek.com/v1',
       effort_param: '',
       models: [{ id: 'deepseek-chat', name: 'deepseek-chat', efforts: [], effort_param: '' }],
+      connected: false,
     },
   ],
 }
@@ -49,7 +52,10 @@ describe('LlmSettingsForm', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存并切换' }))
 
     await waitFor(() =>
-      expect(desktopInvoke).toHaveBeenCalledWith('save_llm_key', { key: 'sk-new' }),
+      expect(desktopInvoke).toHaveBeenCalledWith('save_llm_key', {
+        provider: 'deepseek',
+        key: 'sk-new',
+      }),
     )
     expect(updateLlmSettings).toHaveBeenCalledWith({
       provider: 'deepseek',
