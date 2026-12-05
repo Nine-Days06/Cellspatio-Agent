@@ -1,6 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
   fetchKnowledgeLibrary,
+  fetchProjectBackground,
   fetchProjectRun,
   fetchProjectRuns,
   fetchSidebar,
@@ -13,6 +14,7 @@ import type {
   KnowledgeLibraryView,
   MessagesResponse,
   Project,
+  ProjectBackground,
   ProjectRunDetail,
   ProjectRunsResponse,
   SessionStages,
@@ -27,6 +29,7 @@ export const queryKeys = {
   sidebar: (sessionId?: string) => ['sidebar', sessionId ?? ''] as const,
   stages: (sessionId: string) => ['stages', sessionId] as const,
   projectRuns: (projectId: string) => ['project-runs', projectId] as const,
+  projectBackground: (projectId: string) => ['project-background', projectId] as const,
   projectRun: (projectId: string, sessionId: string, runId: string) =>
     ['project-run', projectId, sessionId, runId] as const,
   knowledgeLibrary: () => ['knowledge', 'library'] as const,
@@ -90,6 +93,18 @@ export function useProjectRuns(projectId: string | null): UseQueryResult<Project
     queryKey: queryKeys.projectRuns(projectId ?? ''),
     queryFn: () => fetchProjectRuns(projectId as string),
     enabled: Boolean(projectId),
+    staleTime: 30_000,
+  })
+}
+
+export function useProjectBackground(
+  projectId: string | null,
+  enabled = true,
+): UseQueryResult<{ background: ProjectBackground }> {
+  return useQuery({
+    queryKey: queryKeys.projectBackground(projectId ?? ''),
+    queryFn: () => fetchProjectBackground(projectId as string),
+    enabled: Boolean(projectId) && enabled,
     staleTime: 30_000,
   })
 }

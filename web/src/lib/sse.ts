@@ -28,11 +28,13 @@ export type EndReason = 'done' | 'error' | 'aborted' | 'closed'
 
 // ApiError 单一实现住在 http.ts：sse 只 re-export，避免两个同名类导致 instanceof 判断分裂。
 import { ApiError, jsonHeaders, requestResponse } from '@/lib/http'
+import type { ResearchContextSelection } from '@/lib/types'
 export { ApiError }
 
 export interface StreamChatOptions {
   sessionId: string
   prompt: string
+  researchContext?: ResearchContextSelection
   onEvent: (event: SseEvent) => void
   onEnd: (reason: EndReason) => void
   signal?: AbortSignal
@@ -63,7 +65,11 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
     response = await requestResponse('/api/chat', {
       method: 'POST',
       headers: jsonHeaders,
-      body: JSON.stringify({ session_id: sessionId, prompt }),
+      body: JSON.stringify({
+        session_id: sessionId,
+        prompt,
+        ...(options.researchContext ? { research_context: options.researchContext } : {}),
+      }),
       signal,
     })
   } catch (err) {

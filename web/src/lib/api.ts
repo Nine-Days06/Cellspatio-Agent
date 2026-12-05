@@ -16,9 +16,12 @@ import type {
   MarkerPage,
   LocalInputResponse,
   Project,
+  ProjectBackground,
+  ProjectBackgroundResponse,
   ProjectRunDetail,
   ProjectRunsResponse,
   ProjectRunUmap,
+  ResearchContextPreview,
   UsageSummary,
   WorkspaceResponse,
   LoginResponse,
@@ -101,6 +104,45 @@ export function updateProject(projectId: string, body: UpdateProjectBody): Promi
 
 export function fetchProjectUsage(projectId: string): Promise<UsageSummary> {
   return requestJson(`/api/projects/${encodeURIComponent(projectId)}/usage`)
+}
+
+export type ProjectBackgroundBody = Pick<
+  ProjectBackground,
+  'species' | 'tissue' | 'research_question' | 'experimental_design' | 'method_preferences'
+>
+
+export function fetchProjectBackground(
+  projectId: string,
+): Promise<ProjectBackgroundResponse> {
+  return requestJson(`/api/projects/${encodeURIComponent(projectId)}/background`)
+}
+
+export function saveProjectBackground(
+  projectId: string,
+  body: ProjectBackgroundBody,
+): Promise<ProjectBackgroundResponse> {
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/background`,
+    jsonInit('PUT', body),
+  )
+}
+
+export function clearProjectBackground(
+  projectId: string,
+): Promise<ProjectBackgroundResponse> {
+  return requestJson(`/api/projects/${encodeURIComponent(projectId)}/background`, {
+    method: 'DELETE',
+  })
+}
+
+export function previewProjectBackground(
+  projectId: string,
+  fields: string[],
+): Promise<ResearchContextPreview> {
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/background/preview`,
+    jsonInit('POST', { fields }),
+  )
 }
 
 export function fetchProjectRuns(projectId: string): Promise<ProjectRunsResponse> {

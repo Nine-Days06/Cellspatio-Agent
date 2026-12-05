@@ -6,12 +6,14 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.api.auth import is_ephemeral_workspace
 from src.api.deps import StoreDep
 from src.api.errors import store_status
+from src.api.research_context import ResearchContextInvalid, preview_response
 from src.api.session_locks import lock_for
+from src.research_context import FIELD_NAMES
 from src.ui.record_files import writable_dir
 from src.ui.store_errors import StoreError
 from src.ui.usage import project_usage
@@ -30,6 +32,38 @@ class ProjectUpdateRequest(BaseModel):
     label: str | None = None
     root_path: str | None = None
     archived: bool | None = None
+
+
+class ProjectBackgroundRequest(BaseModel):
+    """研究背景整体替换；五个字段都可为空。"""
+
+    species: str | None = Field(default=None, max_length=2000)
+    tissue: str | None = Field(default=None, max_length=2000)
+    research_question: str | None = Field(default=None, max_length=2000)
+    experimental_design: str | None = Field(default=None, max_length=2000)
+    method_preferences: str | None = Field(default=None, max_length=2000)
+
+
+class ResearchContextPreviewRequest(BaseModel):
+    """预览本轮拟引用的字段；空列表表示不附加。"""
+
+    fields: list[str] = Field(default_factory=list, max_length=5)
+
+
+def _clean_background(body: ProjectBackgroundRequest) -> dict[str, str | None]:
+    """去首尾空白、空串归一为 None，并拒绝无法编码的字符。"""
+    cleaned: dict[str, str | None] = {}
+    for name in FIELD_NAMES:
+        value = (getattr(body, name) or "").strip()
+        if not value:
+            cleaned[name] = None
+            continue
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise HTTPException(status_code=422, detail=f"{name} 包含非法字符") from exc
+        cleaned[name] = value
+    return cleaned
 
 
 def _validated_root_path(value: str | None, repo_root: Path) -> str | None:
@@ -80,6 +114,58 @@ def get_project_usage(project_id: str, request: Request, store: StoreDep) -> dic
         return project_usage(store, project_id, request.app.state.repo_root)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/background")
+def get_project_background(project_id: str, store: StoreDep) -> dict[str, Any]:
+    """读取研究背景；从未保存时版本 0、字段为空。"""
+    try:
+        return {"background": store.get_project_background(project_id)}
+    except StoreError as exc:
+        raise HTTPException(status_code=store_status(exc), detail=str(exc)) from exc
+
+
+@router.put("/projects/{project_id}/background")
+def save_project_background(
+    project_id: str, body: ProjectBackgroundRequest, store: StoreDep
+) -> dict[str, Any]:
+    """整体保存五个字段，返回递增后的版本。"""
+    try:
+        background = store.save_project_background(project_id, _clean_background(body))
+    except StoreError as exc:
+        raise HTTPException(status_code=store_status(exc), detail=str(exc)) from exc
+    return {"background": background}
+
+
+@router.delete("/projects/{project_id}/background")
+def clear_project_background(project_id: str, store: StoreDep) -> dict[str, Any]:
+    """清空背景并递增版本；项目与会话不变。"""
+    try:
+        background = store.clear_project_background(project_id)
+    except StoreError as exc:
+        raise HTTPException(status_code=store_status(exc), detail=str(exc)) from exc
+    return {"background": background}
+
+
+@router.post("/projects/{project_id}/background/preview")
+def preview_project_background(
+    project_id: str,
+    body: ResearchContextPreviewRequest,
+    request: Request,
+    store: StoreDep,
+) -> dict[str, Any]:
+    """只读预览：返回版本、实际附加文本与接收方模型。"""
+    try:
+        background = store.get_project_background(project_id)
+    except StoreError as exc:
+        raise HTTPException(status_code=store_status(exc), detail=str(exc)) from exc
+    settings_store = getattr(request.app.state, "llm_settings_store", None)
+    saved = settings_store.get() if settings_store else None
+    agent = getattr(request.app.state, "agent", None)
+    try:
+        return preview_response(project_id, background, body.fields, saved, agent)
+    except ResearchContextInvalid as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.patch("/projects/{project_id}")

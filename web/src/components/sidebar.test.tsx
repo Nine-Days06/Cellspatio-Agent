@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Sidebar } from '@/components/Sidebar'
 import { SoftWarnBanner } from '@/components/SoftWarnBanner'
 import { ApiError } from '@/lib/api'
@@ -13,6 +14,9 @@ const updateProject = vi.fn()
 const updateSession = vi.fn()
 const fetchSessionUsage = vi.fn()
 const fetchProjectUsage = vi.fn()
+const fetchProjectBackground = vi.fn()
+const saveProjectBackground = vi.fn()
+const clearProjectBackground = vi.fn()
 
 vi.mock('@/lib/api', () => ({
   deleteSession: (...args: unknown[]) => deleteSession(...args),
@@ -23,6 +27,16 @@ vi.mock('@/lib/api', () => ({
   updateSession: (...args: unknown[]) => updateSession(...args),
   fetchSessionUsage: (...args: unknown[]) => fetchSessionUsage(...args),
   fetchProjectUsage: (...args: unknown[]) => fetchProjectUsage(...args),
+  fetchProjectBackground: (...args: unknown[]) => fetchProjectBackground(...args),
+  saveProjectBackground: (...args: unknown[]) => saveProjectBackground(...args),
+  clearProjectBackground: (...args: unknown[]) => clearProjectBackground(...args),
+  fetchKnowledgeLibrary: vi.fn(),
+  fetchProjectRun: vi.fn(),
+  fetchProjectRuns: vi.fn(),
+  fetchSidebar: vi.fn(),
+  fetchStages: vi.fn(),
+  listProjects: vi.fn(),
+  listSessions: vi.fn(),
   ApiError: class ApiError extends Error {
     status: number
     constructor(status: number, message: string) {
@@ -84,16 +98,18 @@ function renderSidebar(overrides: Partial<Parameters<typeof Sidebar>[0]> = {}) {
   const onCreated = vi.fn()
   const onDeleted = vi.fn()
   render(
-    <Sidebar
-      sessions={sessions}
-      activeId="s1"
-      kbStats={healthyKb}
-      env={healthyEnv}
-      onSelect={onSelected}
-      onCreated={onCreated}
-      onDeleted={onDeleted}
-      {...overrides}
-    />,
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Sidebar
+        sessions={sessions}
+        activeId="s1"
+        kbStats={healthyKb}
+        env={healthyEnv}
+        onSelect={onSelected}
+        onCreated={onCreated}
+        onDeleted={onDeleted}
+        {...overrides}
+      />
+    </QueryClientProvider>,
   )
   return { onSelected, onCreated, onDeleted }
 }
@@ -107,6 +123,21 @@ beforeEach(() => {
   updateSession.mockReset()
   fetchSessionUsage.mockReset()
   fetchProjectUsage.mockReset()
+  fetchProjectBackground.mockReset()
+  saveProjectBackground.mockReset()
+  clearProjectBackground.mockReset()
+  fetchProjectBackground.mockResolvedValue({
+    background: {
+      project_id: 'p1',
+      version: 0,
+      species: null,
+      tissue: null,
+      research_question: null,
+      experimental_design: null,
+      method_preferences: null,
+      updated_at: null,
+    },
+  })
   vi.restoreAllMocks()
 })
 
@@ -483,6 +514,68 @@ it('项目对话框显示只读占用汇总', async () => {
       '占用：1.0 KB，1 个文件',
     ),
   )
+})
+
+it('项目设置可读取、保存并二次确认清空研究背景', async () => {
+  fetchProjectBackground.mockResolvedValue({
+    background: {
+      project_id: 'p1',
+      version: 2,
+      species: '人',
+      tissue: '肝',
+      research_question: null,
+      experimental_design: null,
+      method_preferences: null,
+      updated_at: '2026-12-05T00:00:00',
+    },
+  })
+  saveProjectBackground.mockResolvedValue({
+    background: {
+      project_id: 'p1',
+      version: 3,
+      species: '小鼠',
+      tissue: '肝',
+      research_question: null,
+      experimental_design: null,
+      method_preferences: null,
+      updated_at: '2026-12-05T00:00:01',
+    },
+  })
+  clearProjectBackground.mockResolvedValue({
+    background: {
+      project_id: 'p1',
+      version: 4,
+      species: null,
+      tissue: null,
+      research_question: null,
+      experimental_design: null,
+      method_preferences: null,
+      updated_at: '2026-12-05T00:00:02',
+    },
+  })
+  renderSidebar({ projects })
+  fireEvent.click(screen.getByRole('button', { name: '项目操作 肝项目组' }))
+
+  expect(await screen.findByRole('button', { name: '保存研究背景' })).toBeInTheDocument()
+  expect(await screen.findByText('版本 2')).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('物种'), { target: { value: ' 小鼠 ' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存研究背景' }))
+  await waitFor(() =>
+    expect(saveProjectBackground).toHaveBeenCalledWith('p1', {
+      species: '小鼠',
+      tissue: '肝',
+      research_question: null,
+      experimental_design: null,
+      method_preferences: null,
+    }),
+  )
+  expect(await screen.findByText('已保存，当前版本 3')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: '清空研究背景' }))
+  expect(clearProjectBackground).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '确认清空' }))
+  await waitFor(() => expect(clearProjectBackground).toHaveBeenCalledWith('p1'))
+  expect(await screen.findByText('已清空，当前版本 4')).toBeInTheDocument()
 })
 
 describe('SoftWarnBanner', () => {

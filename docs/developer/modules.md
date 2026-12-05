@@ -7,10 +7,11 @@
 
 | 路径 | 职责 |
 |---|---|
-| `src/api/` | FastAPI 路由、应用工厂、SSE、会话锁、工作区中间件、登录/上传、受控阶段、阶段摘要与项目运行只读映射、状态栏遥测、桌面宿主 token/CORS 边界与桌面 LLM 设置路由 |
+| `src/api/` | FastAPI 路由、应用工厂、SSE、会话锁、工作区中间件、登录/上传、受控阶段、阶段摘要、项目运行只读映射、项目研究背景的保存/预览/一次性注入、状态栏遥测、桌面宿主 token/CORS 边界与桌面 LLM 设置路由 |
+| `src/research_context.py` | 研究背景字段标签、顺序与本轮附加文本的唯一后端来源；API、存储与运行时共用 |
 | `src/control/` | Agent 运行时、工具路由、技能、工作流、WRROC、快照、KG 记忆 |
 | `src/analysis/` | 受控单细胞固定工具、动态 R 脚本执行、产物与复核校验 |
-| `src/ui/` | SQLite 会话/工作区/账户存储、会话标题来源与自动命名（`session_title.py`）、确认流程、阶段生命周期、到期清理与占用管理 |
+| `src/ui/` | SQLite 会话/工作区/账户与项目研究背景存储、会话标题来源与自动命名（`session_title.py`）、确认流程、阶段生命周期、到期清理与占用管理 |
 | `src/knowledge/` | LightRAG 封装、PG 存储、知识导入与问答、Ollama 运行时；桌面本地 SQLite/FTS5 库、后端切换与远程令牌 |
 | `src/llm_settings.py` | 桌面/本地 LLM 供应商预设、客户端构造与 `llm.json` 持久化（不含密钥） |
 | `src/model_catalog.py` | models.dev 模型目录：启动读缓存、24 小时后台刷新、只保留文本输出模型、失败回退静态预设 |

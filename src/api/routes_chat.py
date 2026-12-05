@@ -11,14 +11,21 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.api.chat_service import BeforeDone, persist_message, run_turn
 from src.api.deps import StoreDep
+from src.api.errors import store_status
 from src.api.events import make_event, sse_frame
+from src.api.research_context import (
+    ResearchContextConflict,
+    ResearchContextInvalid,
+    resolve_text,
+)
 from src.api.session_locks import session_guard
 from src.ui.session_store import SessionStore
 from src.ui.session_title import maybe_name_session
+from src.ui.store_errors import StoreError
 
 logger = logging.getLogger(__name__)
 
@@ -31,19 +38,44 @@ SSE_HEADERS = {
 }
 
 
+class ResearchContextSelection(BaseModel):
+    """本轮要引用的项目背景；版本必须与预览一致。"""
+
+    project_id: str
+    version: int
+    fields: list[str] = Field(default_factory=list, max_length=5)
+
+
 class ChatRequest(BaseModel):
     """POST /api/chat 请求体。"""
 
     session_id: str
     prompt: str
+    research_context: ResearchContextSelection | None = None
 
 
 @router.post("/chat")
 async def chat(body: ChatRequest, request: Request, store: StoreDep) -> StreamingResponse:
     """单请求即一个完整 SSE 流：事件顺序为 delta/tool_status/confirm_card/chart → done。"""
     agent = request.app.state.agent
-    if store.get_session(body.session_id) is None:
+    session = store.get_session(body.session_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
+    selection = body.research_context
+    try:
+        research_text = resolve_text(
+            store,
+            session,
+            selection.project_id if selection else None,
+            selection.version if selection else None,
+            selection.fields if selection else None,
+        )
+    except StoreError as exc:
+        raise HTTPException(status_code=store_status(exc), detail=str(exc)) from exc
+    except ResearchContextConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ResearchContextInvalid as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # 锁要跨 worker 生命周期，不能用 with 包住路由本体的返回。
     guard = ExitStack()
@@ -86,6 +118,7 @@ async def chat(body: ChatRequest, request: Request, store: StoreDep) -> Streamin
                         body.prompt,
                         emit_recording,
                         before_done=_auto_name(agent),
+                        research_context=research_text,
                     )
                 except Exception as exc:  # 任何失败都要变成 error 事件
                     logger.exception("chat run_turn failed")  # except 块内自动带 traceback

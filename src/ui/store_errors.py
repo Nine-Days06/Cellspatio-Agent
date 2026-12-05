@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-StoreErrorKind = Literal["not_found", "conflict", "invalid"]
+StoreErrorKind = Literal["not_found", "conflict", "invalid", "forbidden"]
 
 
 class StoreError(ValueError):

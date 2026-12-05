@@ -14,6 +14,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, LogOut, Square } from 'lucide-react'
 import { APP_VERSION, StatusBar } from '@/components/AppChrome'
 import { ComposerModelPicker } from '@/components/ComposerModelPicker'
+import { ResearchContextPicker } from '@/components/ResearchContextPicker'
 import { StageSpine } from '@/components/StageSpine'
 import { Splitter } from '@/components/Splitter'
 import { DropOverlay } from '@/components/DropOverlay'
@@ -67,6 +68,7 @@ import type {
   ConfirmRequestBody,
   EnvStatus,
   KbStats,
+  ResearchContextPreview,
   SessionSummary,
   WorkspaceInfo,
 } from '@/lib/types'
@@ -94,6 +96,9 @@ function workspaceSummary(workspace?: WorkspaceInfo): string {
 export function ChatPage() {
   // 输入区本地状态：draft 属于流式输出，输入框不共用
   const [input, setInput] = useState('')
+  /** 已预览的研究背景；发送一次后清空，下一轮必须重新选择。 */
+  const [researchPreview, setResearchPreview] = useState<ResearchContextPreview | null>(null)
+  const [researchPickerKey, setResearchPickerKey] = useState(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     const field = inputRef.current
@@ -442,7 +447,16 @@ export function ChatPage() {
     }
     setInput('')
     dispatchConfirm({ type: 'reset' })
-    void send(prompt)
+    const selection = researchPreview
+      ? {
+          project_id: researchPreview.project_id,
+          version: researchPreview.version,
+          fields: researchPreview.fields,
+        }
+      : undefined
+    setResearchPreview(null)
+    setResearchPickerKey((key) => key + 1)
+    void send(prompt, selection)
   }
 
   /** 约束 1 重试：重发本会话最后一条用户消息 */
@@ -887,6 +901,12 @@ export function ChatPage() {
             <p className="mb-1.5 text-xs text-muted-foreground">仍在执行，可能耗时较久</p>
           )}
           <div className="composer-shell rounded-xl border border-border bg-card px-3 pb-2 pt-2">
+          <ResearchContextPicker
+            key={researchPickerKey}
+            projectId={currentProject?.id ?? null}
+            sessionId={sessionId}
+            onPreview={setResearchPreview}
+          />
           <div className="flex items-end gap-2">
             <textarea
               ref={inputRef}

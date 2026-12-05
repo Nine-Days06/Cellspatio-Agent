@@ -26,6 +26,10 @@ CONTRACTS = [
     ("src/api/project_runs.py", "run_detail", "ProjectRunDetail"),
     ("src/api/routes_runs.py", "list_runs", "ProjectRunsResponse"),
     ("src/api/routes_runs.py", "get_run_umap", "ProjectRunUmap"),
+    ("src/api/routes_projects.py", "get_project_background", "ProjectBackgroundResponse"),
+    ("src/api/routes_projects.py", "save_project_background", "ProjectBackgroundResponse"),
+    ("src/api/routes_projects.py", "clear_project_background", "ProjectBackgroundResponse"),
+    ("src/api/research_context.py", "preview_response", "ResearchContextPreview"),
 ]
 
 # 边界：以下类型无法静态解析，递归到此跳过，只保留外层键校验。
@@ -488,6 +492,14 @@ def test_stage_response_keys_match_frontend_type(
     drift: list[str] = []
     _compare(interface, backend, frontend, drift)
     assert not drift, f"{module}::{function} 与 {interface} 漂移：\n" + "\n".join(drift)
+
+
+def test_project_background_fields_match_frontend_type() -> None:
+    """背景字段唯一来源必须与前端 ProjectBackground 完全一致。"""
+    from src.research_context import FIELD_NAMES
+
+    frontend = _FrontendShape(TYPES).interface("ProjectBackground")
+    assert set(frontend) == {"project_id", "version", "updated_at", *FIELD_NAMES}
 
 
 @pytest.mark.parametrize(

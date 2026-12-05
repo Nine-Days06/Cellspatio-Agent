@@ -11,6 +11,38 @@ export interface Project {
   session_count: number
 }
 
+/** GET /api/projects/{id}/background：五个可选研究背景字段。 */
+export interface ProjectBackground {
+  project_id: string
+  version: number
+  species: string | null
+  tissue: string | null
+  research_question: string | null
+  experimental_design: string | null
+  method_preferences: string | null
+  updated_at: string | null
+}
+
+export interface ProjectBackgroundResponse {
+  background: ProjectBackground
+}
+
+/** POST /api/projects/{id}/background/preview：本轮将附加的文本与接收方。 */
+export interface ResearchContextPreview {
+  project_id: string
+  version: number
+  fields: string[]
+  text: string
+  recipient: { provider: string; model: string }
+}
+
+/** POST /api/chat 携带的研究背景选择；版本来自预览。 */
+export interface ResearchContextSelection {
+  project_id: string
+  version: number
+  fields: string[]
+}
+
 /** 标题来源：default=未命名，explicit=用户/调用方命名，derived=首条消息截断，model=模型生成。 */
 export type TitleSource = 'default' | 'explicit' | 'derived' | 'model'
 

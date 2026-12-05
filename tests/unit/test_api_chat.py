@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import threading
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from src.api import session_locks
 from src.api.app import create_app
@@ -35,6 +37,25 @@ def _stream(client, session_id: str, prompt: str):
         for line in response.text.splitlines()
         if line.startswith("data: ")
     ]
+
+
+def _stream_body(client: TestClient, body: dict[str, Any]) -> tuple[Response, list[dict[str, Any]]]:
+    response = client.post("/api/chat", json=body)
+    return response, [
+        json.loads(line[len("data: ") :])
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def _project_session(client) -> tuple[str, str]:
+    project = client.post("/api/projects", json={"label": "研究项目"}).json()["project"]
+    session = client.post("/api/sessions", json={"project_id": project["id"]}).json()["session"]
+    client.put(
+        f"/api/projects/{project['id']}/background",
+        json={"species": "人", "tissue": "肝", "research_question": "比较两组"},
+    )
+    return project["id"], session["id"]
 
 
 def test_stream_emits_user_message_and_done_sequence(client):
@@ -351,3 +372,76 @@ def test_route_wires_auto_name_hook_to_first_turn(client):
 
     session = SessionStore().get_session(sid)
     assert (session["title"], session["title_source"]) == ("PBMC 质控", "model")
+
+
+def test_research_context_injected_once_without_persisting(client):
+    project_id, sid = _project_session(client)
+    runtime = FakeRuntime(
+        default={"status": "success", "type": "general_response", "message": "回答"}
+    )
+    client.app.state.agent.agent_runtime = runtime
+    selection = {"project_id": project_id, "version": 1, "fields": ["species"]}
+
+    response, events = _stream_body(
+        client,
+        {"session_id": sid, "prompt": "解释数据", "research_context": selection},
+    )
+    assert response.status_code == 200
+    assert events[-1]["type"] == "done"
+    context = runtime.calls[0]["context"]
+    assert "research_context" not in context
+    assert "物种：人" in runtime.calls[0]["research_context"]
+    assert "肝" not in runtime.calls[0]["research_context"]
+    assert [m["content"] for m in SessionStore().get_messages(sid)] == ["解释数据", "回答"]
+
+    _stream(client, sid, "继续")
+    assert runtime.calls[1]["research_context"] is None
+
+
+def test_research_context_version_or_project_mismatch_rejects_turn(client):
+    project_id, sid = _project_session(client)
+    runtime = FakeRuntime()
+    client.app.state.agent.agent_runtime = runtime
+
+    stale = _stream_body(
+        client,
+        {
+            "session_id": sid,
+            "prompt": "解释数据",
+            "research_context": {"project_id": project_id, "version": 0, "fields": ["species"]},
+        },
+    )[0]
+    assert stale.status_code == 409
+    assert "版本" in stale.json()["detail"]
+
+    wrong = _stream_body(
+        client,
+        {
+            "session_id": sid,
+            "prompt": "解释数据",
+            "research_context": {"project_id": "other", "version": 1, "fields": ["species"]},
+        },
+    )[0]
+    assert wrong.status_code == 409
+    assert runtime.calls == []
+    assert SessionStore().get_messages(sid) == []
+
+
+def test_research_context_deleted_after_preview_rejects_with_clear_message(client):
+    project_id, sid = _project_session(client)
+    runtime = FakeRuntime()
+    client.app.state.agent.agent_runtime = runtime
+    client.delete(f"/api/projects/{project_id}/background")
+
+    response = _stream_body(
+        client,
+        {
+            "session_id": sid,
+            "prompt": "解释数据",
+            "research_context": {"project_id": project_id, "version": 1, "fields": ["species"]},
+        },
+    )[0]
+    assert response.status_code == 409
+    assert "已删除" in response.json()["detail"]
+    assert runtime.calls == []
+    assert SessionStore().get_messages(sid) == []

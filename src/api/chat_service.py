@@ -169,6 +169,7 @@ def run_turn(
     prompt: str,
     emit: Emit,
     before_done: BeforeDone | None = None,
+    research_context: str | None = None,
 ) -> dict[str, Any]:
     """执行一轮对话并返回运行时结果。
 
@@ -208,7 +209,9 @@ def run_turn(
     if workspace and workspace.get("kind") == "ephemeral":
         # 临时访客只能分析自己上传进工作区的数据，聊天里提到的服务器路径同样拒绝。
         context["allowed_input_root"] = workspace.get("root_path")
-    result = agent.agent_runtime.execute(prompt, context, on_event=emit)
+    result = agent.agent_runtime.execute(
+        prompt, context, on_event=emit, research_context=research_context
+    )
 
     results = result.get("results")
     if not isinstance(results, dict):
