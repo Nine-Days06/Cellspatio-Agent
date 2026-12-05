@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, streamChat, type SseEvent } from '@/lib/sse'
+import { ApiError, resumeTurn, stopTurn, streamChat, type SseEvent } from '@/lib/sse'
 
 const encoder = new TextEncoder()
 
@@ -276,6 +276,61 @@ describe('streamChat 错误分支', () => {
     await streamChat(options(c))
 
     expect(c.ends).toHaveLength(1)
+  })
+})
+
+describe('回合续接与停止', () => {
+  it('从响应头读取 turn_id，并在请求体带上 submission_id', async () => {
+    const captured: { init?: RequestInit; turnId?: string } = {}
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      captured.init = init
+      return new Response(sseResponse([frame({ type: 'done', message_id: 1 })]).body, {
+        status: 200,
+        headers: { 'X-Turn-Id': 'turn-1' },
+      })
+    })
+    const turns: string[] = []
+
+    await streamChat({
+      ...options(capture()),
+      submissionId: 'sub-1',
+      onTurnId: (turnId) => turns.push(turnId),
+    })
+
+    expect(JSON.parse(String(captured.init?.body)).submission_id).toBe('sub-1')
+    expect(turns).toEqual(['turn-1'])
+  })
+
+  it('按游标请求补发地址', async () => {
+    const captured: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      captured.push(String(input))
+      return sseResponse([frame({ type: 'delta', text: '续', cursor: 3 })])
+    })
+    const c = capture()
+
+    await resumeTurn({ turnId: 'turn 1', after: 2, onEvent: (e) => c.events.push(e), onEnd: (r) => c.ends.push(r) })
+
+    expect(captured[0]).toContain('/api/chat/turns/turn%201?after=2')
+    expect(c.events[0].cursor).toBe(3)
+    expect(c.ends).toEqual(['closed'])
+  })
+
+  it('停止请求带上会话身份', async () => {
+    const captured: { input?: RequestInfo | URL; init?: RequestInit } = {}
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      captured.input = input
+      captured.init = init
+      return new Response(JSON.stringify({ turn_id: 'turn-1', stopped: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+
+    await stopTurn('s1', 'turn-1')
+
+    expect(String(captured.input)).toContain('/api/chat/turns/turn-1/stop')
+    expect(JSON.parse(String(captured.init?.body))).toEqual({ session_id: 's1' })
   })
 })
 

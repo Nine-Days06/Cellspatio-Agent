@@ -41,7 +41,8 @@
 | `web/src/components/` | 会话、确认卡、阶段复核、图表、Markdown 等交互组件 |
 | `web/src/components/ReasoningPanel.tsx` | 统一思考条：进行中指示、字数、预览、展开回看与耗时 |
 | `web/src/lib/http.ts` | JSON 与 SSE 共用的请求/错误解析层 |
-| `web/src/lib/sse.ts` | `/api/chat` 流式事件解析 |
+| `web/src/lib/sse.ts` | `/api/chat` 流式事件解析、`X-Turn-Id` 捕获、按游标续订与显式停止 |
+| `web/src/lib/turnResume.ts` | 会话级 `sessionStorage` 挂起回合 `{turnId, cursor, submissionId?}` 读写；刷新后重试复用提交身份 |
 | `web/src/lib/api.ts` | 后端 API 封装 |
 | `web/src/lib/types.ts` | 后端响应类型 |
 | `web/src/lib/sessionWorkspace.ts` | 每会话首次 restore、历史接纳、激活边界与确认校验 |
@@ -49,7 +50,7 @@
 | `web/src/lib/stageActivity.ts` | 自身/下游运行态推导 |
 | `web/src/lib/useStageReview.ts` | generation、忙碌、轮询与父级刷新 |
 | `web/src/lib/confirmState.ts` | 确认动作/状态常量与 `scriptStatusForAction` |
-| `web/src/store/chat.ts` | 对话 zustand 状态；reset 统一切换/清空的 abort 与复位 |
+| `web/src/store/chat.ts` | 对话 zustand 状态；reset 统一切换/清空的 abort 与复位；断线按游标续订、停止走服务端 |
 | `web/src/components/ThemeToggle.tsx` | 根元素 `.dark`；首屏恢复 `cellspatio-theme` |
 
 ## 约定

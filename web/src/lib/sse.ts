@@ -20,6 +20,8 @@ export type SseEventType =
 
 export interface SseEvent {
   type: SseEventType
+  /** 服务端分配的单调游标；续接时用它避免重复事件。 */
+  cursor?: number
   [key: string]: unknown
 }
 
@@ -27,7 +29,7 @@ export interface SseEvent {
 export type EndReason = 'done' | 'error' | 'aborted' | 'closed'
 
 // ApiError 单一实现住在 http.ts：sse 只 re-export，避免两个同名类导致 instanceof 判断分裂。
-import { ApiError, jsonHeaders, requestResponse } from '@/lib/http'
+import { ApiError, jsonHeaders, requestJson, requestResponse } from '@/lib/http'
 import type { ResearchContextSelection } from '@/lib/types'
 export { ApiError }
 
@@ -35,6 +37,17 @@ export interface StreamChatOptions {
   sessionId: string
   prompt: string
   researchContext?: ResearchContextSelection
+  submissionId?: string
+  onEvent: (event: SseEvent) => void
+  onEnd: (reason: EndReason) => void
+  /** 响应头里的稳定回合身份；用于停止与续接。 */
+  onTurnId?: (turnId: string) => void
+  signal?: AbortSignal
+}
+
+export interface ResumeTurnOptions {
+  turnId: string
+  after?: number
   onEvent: (event: SseEvent) => void
   onEnd: (reason: EndReason) => void
   signal?: AbortSignal
@@ -53,13 +66,6 @@ export function isAbortError(err: unknown): boolean {
  */
 export async function streamChat(options: StreamChatOptions): Promise<void> {
   const { sessionId, prompt, onEvent, onEnd, signal } = options
-  let ended = false
-  const finish = (reason: EndReason) => {
-    if (ended) return
-    ended = true
-    onEnd(reason)
-  }
-
   let response: Response
   try {
     response = await requestResponse('/api/chat', {
@@ -69,17 +75,63 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
         session_id: sessionId,
         prompt,
         ...(options.researchContext ? { research_context: options.researchContext } : {}),
+        ...(options.submissionId ? { submission_id: options.submissionId } : {}),
       }),
       signal,
     })
   } catch (err) {
     if (signal?.aborted || isAbortError(err)) {
-      finish('aborted')
+      onEnd('aborted')
       return
     }
     // requestResponse 已把非 2xx 转成 ApiError；status>0 表示后端 HTTP 错误
-    finish(err instanceof ApiError && err.status > 0 ? 'error' : 'closed')
+    onEnd(err instanceof ApiError && err.status > 0 ? 'error' : 'closed')
     throw err
+  }
+  const turnId = response.headers.get('x-turn-id')
+  if (turnId) options.onTurnId?.(turnId)
+  await consume(response, onEvent, onEnd)
+}
+
+/** 按游标续接同一回合；运行中持续跟随，收尾后结束。410/404 由调用方处理。 */
+export async function resumeTurn(options: ResumeTurnOptions): Promise<void> {
+  const { turnId, after = 0, onEvent, onEnd, signal } = options
+  let response: Response
+  try {
+    response = await requestResponse(
+      `/api/chat/turns/${encodeURIComponent(turnId)}?after=${after}`,
+      { signal },
+    )
+  } catch (err) {
+    if (signal?.aborted || isAbortError(err)) {
+      onEnd('aborted')
+      return
+    }
+    onEnd(err instanceof ApiError && err.status > 0 ? 'error' : 'closed')
+    throw err
+  }
+  await consume(response, onEvent, onEnd)
+}
+
+/** 显式停止指定回合；服务端仍会正常收尾并落库。 */
+export async function stopTurn(sessionId: string, turnId: string): Promise<void> {
+  await requestJson(`/api/chat/turns/${encodeURIComponent(turnId)}/stop`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ session_id: sessionId }),
+  })
+}
+
+async function consume(
+  response: Response,
+  onEvent: (event: SseEvent) => void,
+  onEnd: (reason: EndReason) => void,
+): Promise<void> {
+  let ended = false
+  const finish = (reason: EndReason) => {
+    if (ended) return
+    ended = true
+    onEnd(reason)
   }
   if (!response.body) {
     finish('closed')

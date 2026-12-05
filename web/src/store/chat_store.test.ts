@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api'
-import { streamChat, type EndReason, type SseEvent } from '@/lib/sse'
+import { resumeTurn, stopTurn, streamChat, type EndReason, type SseEvent } from '@/lib/sse'
+import { readPendingTurn, writePendingTurn } from '@/lib/turnResume'
 import { createChatStore, REASONING_CHAR_LIMIT, useChatStore } from '@/store/chat'
 import type { DataCardPayload, ScriptCardPayload, WireMessage } from '@/lib/types'
 
@@ -8,6 +9,8 @@ import type { DataCardPayload, ScriptCardPayload, WireMessage } from '@/lib/type
 vi.mock('@/lib/sse', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/sse')>()),
   streamChat: vi.fn(),
+  resumeTurn: vi.fn(),
+  stopTurn: vi.fn(),
 }))
 
 function assistant(overrides: Partial<WireMessage> = {}): WireMessage {
@@ -28,6 +31,7 @@ function assistant(overrides: Partial<WireMessage> = {}): WireMessage {
 interface StreamCtl {
   onEvent?: (event: SseEvent) => void
   onEnd?: (reason: EndReason) => void
+  onTurnId?: (turnId: string) => void
   signal?: AbortSignal
 }
 
@@ -40,6 +44,7 @@ function holdStream(): { ctl: StreamCtl; release: () => void } {
   vi.mocked(streamChat).mockImplementationOnce((options) => {
     ctl.onEvent = options.onEvent
     ctl.onEnd = options.onEnd
+    ctl.onTurnId = options.onTurnId
     ctl.signal = options.signal
     return gate
   })
@@ -49,6 +54,10 @@ function holdStream(): { ctl: StreamCtl; release: () => void } {
 beforeEach(() => {
   useChatStore.setState(useChatStore.getInitialState(), true)
   vi.mocked(streamChat).mockReset()
+  vi.mocked(resumeTurn).mockReset()
+  vi.mocked(stopTurn).mockReset()
+  vi.mocked(stopTurn).mockResolvedValue(undefined)
+  sessionStorage.clear()
 })
 
 describe('turn 生命周期', () => {
@@ -355,7 +364,8 @@ describe('createChatStore：实例隔离', () => {
 
     storeB.getState().stop()
 
-    expect(streamB.ctl.signal?.aborted).toBe(true)
+    // 未拿到 turn_id 前停止只记意图：服务端回合仍在跑，abort 本地流会留下占锁的孤儿回合。
+    expect(streamB.ctl.signal?.aborted).toBe(false)
     expect(streamA.ctl.signal?.aborted).toBe(false)
 
     streamA.ctl.onEnd?.('aborted')
@@ -759,16 +769,223 @@ describe('send：SSE 接线', () => {
     expect(s.notice).toEqual({ kind: 'error', text: '该会话已有任务在进行' })
   })
 
-  it('stop() 只中止信号，busy 等 onEnd(aborted) 才关', async () => {
+  it('连接中断后的重试复用同一 submission_id，服务端才能识别为同一轮', async () => {
+    const first = holdStream()
+    useChatStore.getState().setSession('s1', [])
+    const pending = useChatStore.getState().send('hi')
+    first.ctl.onEnd?.('closed')
+    first.release()
+    await pending
+
+    const submissionId = useChatStore.getState().lastSubmissionId
+    expect(submissionId).toBeTruthy()
+
+    const second = holdStream()
+    const retry = useChatStore.getState().send('hi', undefined, submissionId ?? undefined)
+    expect(vi.mocked(streamChat).mock.calls.at(-1)?.[0].submissionId).toBe(submissionId)
+    second.ctl.onEnd?.('done')
+    second.release()
+    await retry
+  })
+
+  it('error 事件后清空 submission_id，重试按新回合提交', async () => {
+    const { ctl, release } = holdStream()
+    useChatStore.getState().setSession('s1', [])
+    const pending = useChatStore.getState().send('hi')
+    ctl.onEvent?.({ type: 'error', message: 'LLM 调用失败' })
+    expect(useChatStore.getState().lastSubmissionId).toBeNull()
+    release()
+    await pending
+  })
+
+  it('重试复用提交身份时不再追加重复的用户消息', async () => {
+    const first = holdStream()
+    useChatStore.getState().setSession('s1', [])
+    const pending = useChatStore.getState().send('hi')
+    first.ctl.onTurnId?.('turn-7')
+    first.ctl.onEnd?.('closed')
+    first.release()
+    await pending
+
+    const before = useChatStore.getState().history.filter((m) => m.role === 'user').length
+    const submissionId = useChatStore.getState().lastSubmissionId ?? undefined
+    const retry = holdStream()
+    const again = useChatStore.getState().send('hi', undefined, submissionId)
+
+    expect(useChatStore.getState().history.filter((m) => m.role === 'user')).toHaveLength(before)
+    retry.ctl.onEnd?.('done')
+    retry.release()
+    await again
+  })
+
+  it('收到回合身份后写入挂起记录，done 时清除', async () => {
+    const { ctl, release } = holdStream()
+    useChatStore.getState().setSession('s1', [])
+    const pending = useChatStore.getState().send('hi')
+    const options = vi.mocked(streamChat).mock.calls[0][0]
+
+    options.onTurnId?.('turn-1')
+    options.onEvent({ type: 'delta', text: '答', cursor: 1 })
+    expect(readPendingTurn('s1')).toMatchObject({
+      turnId: 'turn-1',
+      cursor: 1,
+      submissionId: options.submissionId,
+    })
+
+    ctl.onEvent?.({ type: 'done', message_id: 3, message: assistant({ id: 3 }) })
+    ctl.onEnd?.('done')
+    release()
+    await pending
+
+    expect(readPendingTurn('s1')).toBeNull()
+  })
+
+  it('连接中断保留挂起记录，供刷新后续接', async () => {
+    const { ctl, release } = holdStream()
+    useChatStore.getState().setSession('s1', [])
+    const pending = useChatStore.getState().send('hi')
+    const options = vi.mocked(streamChat).mock.calls[0][0]
+
+    options.onTurnId?.('turn-2')
+    options.onEvent({ type: 'delta', text: '半截', cursor: 4 })
+    ctl.onEnd?.('closed')
+    release()
+    await pending
+
+    expect(readPendingTurn('s1')).toMatchObject({ turnId: 'turn-2', cursor: 4 })
+  })
+
+  it('短暂断线后自动按游标续订一次，收到 done 正常收尾', async () => {
+    const { ctl, release } = holdStream()
+    const held: { onEvent?: (event: SseEvent) => void; onEnd?: (reason: EndReason) => void } = {}
+    let releaseResume = () => {}
+    const resumeGate = new Promise<void>((resolve) => {
+      releaseResume = () => resolve(undefined)
+    })
+    vi.mocked(resumeTurn).mockImplementationOnce((options) => {
+      held.onEvent = options.onEvent
+      held.onEnd = options.onEnd
+      return resumeGate
+    })
+    useChatStore.getState().setSession('s1', [])
+    const pending = useChatStore.getState().send('hi')
+    const options = vi.mocked(streamChat).mock.calls[0][0]
+
+    options.onTurnId?.('turn-9')
+    options.onEvent({ type: 'delta', text: '半截', cursor: 2 })
+    ctl.onEnd?.('closed')
+    release()
+    await vi.waitFor(() => expect(resumeTurn).toHaveBeenCalled())
+
+    expect(vi.mocked(resumeTurn).mock.calls[0][0]).toMatchObject({ turnId: 'turn-9', after: 2 })
+    expect(useChatStore.getState().busy).toBe(true)
+
+    held.onEvent?.({ type: 'delta', text: '补齐', cursor: 3 })
+    held.onEvent?.({
+      type: 'done',
+      cursor: 4,
+      message_id: 5,
+      message: assistant({ id: 5, content: '半截补齐' }),
+    })
+    held.onEnd?.('done')
+    releaseResume()
+    await pending
+
+    expect(useChatStore.getState().busy).toBe(false)
+    expect(useChatStore.getState().history.at(-1)).toMatchObject({ id: 5 })
+    expect(readPendingTurn('s1')).toBeNull()
+  })
+
+  it('stop 请求服务端停止而不是断开本地流', async () => {
+    const { ctl, release } = holdStream()
+    vi.mocked(stopTurn).mockResolvedValue(undefined)
+    useChatStore.getState().setSession('s1', [])
+    const pending = useChatStore.getState().send('hi')
+    vi.mocked(streamChat).mock.calls[0][0].onTurnId?.('turn-3')
+
+    useChatStore.getState().stop()
+
+    expect(stopTurn).toHaveBeenCalledWith('s1', 'turn-3')
+    expect(ctl.signal?.aborted).toBe(false)
+    expect(useChatStore.getState().busy).toBe(true)
+
+    ctl.onEnd?.('done')
+    release()
+    await pending
+  })
+
+  it('resume 按挂起游标续接，已完成回合不重复追加助手消息', async () => {
+    writePendingTurn('s1', { turnId: 'turn-4', cursor: 2 })
+    const held: {
+      onEvent?: (event: SseEvent) => void
+      onEnd?: (reason: EndReason) => void
+    } = {}
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = () => resolve(undefined)
+    })
+    vi.mocked(resumeTurn).mockImplementationOnce((options) => {
+      held.onEvent = options.onEvent
+      held.onEnd = options.onEnd
+      return gate
+    })
+    useChatStore.getState().setSession('s1', [assistant({ id: 8, content: '已保存回答' })])
+
+    const pending = useChatStore.getState().resume()
+    expect(resumeTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ turnId: 'turn-4', after: 2 }),
+    )
+    expect(useChatStore.getState().busy).toBe(true)
+
+    held.onEvent?.({
+      type: 'done',
+      cursor: 3,
+      message_id: 8,
+      message: assistant({ id: 8, content: '已保存回答' }),
+    })
+    held.onEnd?.('done')
+    release()
+    await pending
+
+    const s = useChatStore.getState()
+    expect(s.busy).toBe(false)
+    expect(s.history.filter((m) => m.id === 8)).toHaveLength(1)
+    expect(readPendingTurn('s1')).toBeNull()
+  })
+
+  it('resume 遇到 410 清空挂起记录并提示', async () => {
+    writePendingTurn('s1', { turnId: 'gone', cursor: 1 })
+    vi.mocked(resumeTurn).mockImplementationOnce(async (options) => {
+      options.onEnd('error')
+      throw new ApiError(410, '回合已不可恢复')
+    })
+    useChatStore.getState().setSession('s1', [])
+
+    await useChatStore.getState().resume()
+
+    expect(readPendingTurn('s1')).toBeNull()
+    expect(useChatStore.getState().notice).toEqual({
+      kind: 'error',
+      text: '回合已不可恢复，已按已保存的对话显示。',
+    })
+    expect(useChatStore.getState().busy).toBe(false)
+  })
+
+  it('stop() 在拿到 turn_id 前记下意图，身份到达后请求服务端停止', async () => {
     const { ctl, release } = holdStream()
     useChatStore.getState().setSession('s1', [])
     const pending = useChatStore.getState().send('hi')
 
     useChatStore.getState().stop()
-    expect(ctl.signal?.aborted).toBe(true)
+    expect(ctl.signal?.aborted).toBe(false)
+    expect(vi.mocked(stopTurn)).not.toHaveBeenCalled()
     expect(useChatStore.getState().busy).toBe(true)
 
-    ctl.onEnd?.('aborted')
+    ctl.onTurnId?.('turn-1')
+    await Promise.resolve()
+    expect(vi.mocked(stopTurn)).toHaveBeenCalledWith('s1', 'turn-1')
+
+    ctl.onEnd?.('done')
     expect(useChatStore.getState().busy).toBe(false)
 
     release()

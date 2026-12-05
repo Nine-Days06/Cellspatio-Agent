@@ -528,12 +528,14 @@ describe('ChatPage 输入区：键位 / 停止 / 错误提示（约束 3）', ()
     expect(streamChatMock).toHaveBeenCalledTimes(1)
   })
 
-  it('Esc 中断：置位 abort 信号、显示诚实停止文案，busy 不被立刻关闭', async () => {
+  it('Esc 中断：等回合身份到达再请求服务端停止，busy 不被立刻关闭', async () => {
     const sid = nextSid()
     await renderReady(sid)
     let signal: AbortSignal | undefined
-    streamChatMock.mockImplementation((options: { signal: AbortSignal }) => {
+    let onTurnId: ((turnId: string) => void) | undefined
+    streamChatMock.mockImplementation((options: { signal: AbortSignal; onTurnId?: (id: string) => void }) => {
       signal = options.signal
+      onTurnId = options.onTurnId
       return new Promise<void>(() => {})
     })
 
@@ -545,10 +547,12 @@ describe('ChatPage 输入区：键位 / 停止 / 错误提示（约束 3）', ()
 
     fireEvent.keyDown(document.body, { key: 'Escape' })
 
-    expect(signal!.aborted).toBe(true)
+    // 未拿到 turn_id 前 abort 本地流会留下仍占会话锁的孤儿回合，因此先记意图。
+    expect(signal!.aborted).toBe(false)
     expect(screen.getByText(/正在结束当前步骤/)).toBeInTheDocument()
     // 约束 3：只置 abort，不承诺瞬时取消（busy 等 onEnd 收尾）
     expect(useChatStore.getState().busy).toBe(true)
+    act(() => onTurnId?.('turn-esc'))
   })
 
   it('抽屉打开时 Esc 不误停正在进行的对话', async () => {

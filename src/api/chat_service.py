@@ -209,8 +209,22 @@ def run_turn(
     if workspace and workspace.get("kind") == "ephemeral":
         # 临时访客只能分析自己上传进工作区的数据，聊天里提到的服务器路径同样拒绝。
         context["allowed_input_root"] = workspace.get("root_path")
+    partial: list[str] = []
+
+    def record(event: dict[str, Any]) -> bool:
+        """转发事件，同时记下正式回答增量：中止时已生成内容仍要落库。"""
+        delivered = emit(event)
+        if (
+            delivered
+            and event.get("type") == "delta"
+            and event.get("source") != "reasoning"
+            and isinstance(event.get("text"), str)
+        ):
+            partial.append(event["text"])
+        return delivered
+
     result = agent.agent_runtime.execute(
-        prompt, context, on_event=emit, research_context=research_context
+        prompt, context, on_event=record, research_context=research_context
     )
 
     results = result.get("results")
@@ -221,7 +235,14 @@ def run_turn(
 
     if result.get("status") == "aborted":
         # 历史统计仍读取 chat_mode；新轮次统一为普通对话。
-        finalize_turn(store, session_id, content="（已中断）", results=results, emit=emit)
+        text = "".join(partial).strip()
+        finalize_turn(
+            store,
+            session_id,
+            content=f"{text}\n\n（已中断）" if text else "（已中断）",
+            results=results,
+            emit=emit,
+        )
         return result
 
     if result.get("status") == "needs_script_confirmation":

@@ -2,6 +2,19 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionWorkspace } from '@/lib/sessionWorkspace'
 import type { MessagesResponse } from '@/lib/types'
 
+function assistantMessage(id: number) {
+  return {
+    id,
+    session_id: 's1',
+    seq: id,
+    role: 'assistant' as const,
+    content: '回答',
+    timestamp: '2026-11-23T00:00:00Z',
+    results: null,
+    pending_script: null,
+  }
+}
+
 function history(sessionId: string): MessagesResponse {
   return {
     session: {
@@ -106,6 +119,31 @@ describe('SessionWorkspace history acceptance', () => {
     workspace.activateSession('s1')
     expect(
       workspace.acceptsHistory({ data, busy: false, currentSessionId: 's1' }),
+    ).toBe(true)
+  })
+
+  it('当前历史含快照里没有的服务端消息时拒绝覆盖', () => {
+    const workspace = new SessionWorkspace(vi.fn())
+    const data = history('s1')
+    const newer = {
+      ...assistantMessage(9),
+    }
+
+    expect(
+      workspace.acceptsHistory({
+        data,
+        busy: false,
+        currentSessionId: 's1',
+        history: [newer],
+      }),
+    ).toBe(false)
+    expect(
+      workspace.acceptsHistory({
+        data,
+        busy: false,
+        currentSessionId: 's1',
+        history: [assistantMessage(-1)],
+      }),
     ).toBe(true)
   })
 })

@@ -129,6 +129,8 @@ export function ChatPage() {
   const setScriptCard = useChatStore((s) => s.setScriptCard)
   const setDataCard = useChatStore((s) => s.setDataCard)
   const appendMessage = useChatStore((s) => s.appendMessage)
+  const resume = useChatStore((s) => s.resume)
+  const resyncAt = useChatStore((s) => s.resyncAt)
 
   const sessionsQuery = useSessions()
   const projectsQuery = useProjects()
@@ -299,6 +301,12 @@ export function ChatPage() {
   }, [sessionsQuery.data, projectsQuery.data, setSession])
 
   // 桌面端记住最后打开的会话，供下次启动直接续上。
+  // 回合不可续接时，服务端已落库的回答只能靠重取历史回到界面。
+  useEffect(() => {
+    if (!resyncAt || !sessionId) return
+    void queryClient.invalidateQueries({ queryKey: queryKeys.messages(sessionId) })
+  }, [resyncAt, sessionId, queryClient])
+
   useEffect(() => {
     if (sessionId) rememberSession(sessionId)
     setSelectedStage(null)
@@ -349,6 +357,7 @@ export function ChatPage() {
         data,
         busy: state.busy,
         currentSessionId: state.sessionId,
+        history: state.history,
       })
     ) {
       return
@@ -360,8 +369,10 @@ export function ChatPage() {
       const holder = [...data.messages].reverse().find((m) => m.pending_script !== null)
       setScriptCard({ ...data.pending_script, message_id: holder?.id ?? -1 })
     }
+    // 历史先落地再续接：否则 resume 置 busy 会让这次 hydrate 被拒，旧快照回填覆盖回答。
+    void resume()
     // busy 期间跳过后，本轮结束时必须重新尝试，否则历史永远不会 hydrate。
-  }, [messagesQuery.data, setScriptCard, busy])
+  }, [messagesQuery.data, setScriptCard, busy, resume])
 
   // ②-b 当前展示卡的 message_id 变化（恢复出新卡/换卡）→ 丢弃上一张卡的失败/成功态；
   //      同一 message_id 的 status 回写不算换卡。scriptCard 优先，与 ConfirmCard 一致。
@@ -467,7 +478,8 @@ export function ChatPage() {
     const lastUserAt = history.reduce((at, m, i) => (m.role === 'user' ? i : at), -1)
     if (lastUserAt < 0) return
     dispatchConfirm({ type: 'reset' })
-    void send(history[lastUserAt].content)
+    // 复用提交身份：服务端若已收到同一轮，会回放而不是再跑一次模型。
+    void send(history[lastUserAt].content, undefined, state.lastSubmissionId ?? undefined)
   }
 
   /** 确认执行：先派发 submit（覆盖旧失败态）；成功按 action 回写卡片状态 / 清卡（T7 契约） */

@@ -6,7 +6,9 @@
   等中间事件绝不关闭 busy（后端不保证发 tool_status end，见 agent_runtime）。
 */
 import { create } from 'zustand'
-import { streamChat, type SseEvent } from '@/lib/sse'
+import { ApiError } from '@/lib/http'
+import { resumeTurn, stopTurn, streamChat, type EndReason, type SseEvent } from '@/lib/sse'
+import { clearPendingTurn, readPendingTurn, writePendingTurn } from '@/lib/turnResume'
 import {
   chartFromEvent,
   type ChartItem,
@@ -93,7 +95,8 @@ interface ChatState {
   setSession: (sessionId: string, history: WireMessage[]) => void
   /** 删除最后一个会话：中止活动流并完整清空，保留 null 表示无活动会话。 */
   clearSession: () => void
-  beginTurn: (prompt: string) => void
+  /** 开始一轮：默认把用户消息追加到 history；重试回放时传 false 避免重复。 */
+  beginTurn: (prompt: string, append?: boolean) => void
   appendDelta: (text: string) => void
   appendReasoning: (text: string) => void
   toggleReasoning: () => void
@@ -111,9 +114,19 @@ interface ChatState {
   /** error 收尾：关 busy + 写错误提示；busy 已关时幂等（不覆盖已有提示） */
   failTurn: (message: string) => void
   /** 发起一轮对话：beginTurn → streamChat 接线；busy 或无会话时直接返回 */
-  send: (prompt: string, researchContext?: ResearchContextSelection) => Promise<void>
+  send: (
+    prompt: string,
+    researchContext?: ResearchContextSelection,
+    submissionId?: string,
+  ) => Promise<void>
+  /** 上一次提交身份；重试沿用它，服务端据此识别为同一回合 */
+  lastSubmissionId: string | null
+  /** 回合不可续接时递增；页面据此重取已保存消息 */
+  resyncAt: number
   /** 中止当前流：只 abort 信号，busy 等 onEnd(aborted) 收尾才关 */
   stop: () => void
+  /** 刷新/断线后按 sessionStorage 里的游标续接同一回合；无挂起回合时直接返回 */
+  resume: () => Promise<void>
 }
 
 export function createChatStore() {
@@ -121,11 +134,17 @@ export function createChatStore() {
   let localSeq = 0
   /** 当前进行中的流；stop() 通过它 abort。 */
   let activeStream: AbortController | null = null
+  /** 当前回合身份与已收到的最大游标；未收到响应头前为 null。 */
+  let activeTurn: { turnId: string; cursor: number; submissionId?: string } | null = null
+  /** 响应头尚未返回时用户已点停止；拿到 turn_id 后补发服务端停止。 */
+  let pendingStop = false
 
   return create<ChatState>((set, get) => {
     const resetSession = (sessionId: string | null, history: WireMessage[]): void => {
       activeStream?.abort()
       activeStream = null
+      activeTurn = null
+      pendingStop = false
       set({
         sessionId,
         history,
@@ -138,6 +157,8 @@ export function createChatStore() {
         scriptCard: null,
         dataCard: null,
         softWarn: false,
+        lastSubmissionId: null,
+        resyncAt: 0,
       })
     }
 
@@ -185,6 +206,8 @@ export function createChatStore() {
           if (event.message) get().finalizeTurn(event.message as WireMessage)
           break
         case 'error':
+          // 服务端已定稿该回合：重试必须是新提交，不能回放旧错误。
+          set({ lastSubmissionId: null })
           get().failTurn(
             typeof event.message === 'string' && event.message ? event.message : '对话发生错误',
           )
@@ -192,6 +215,56 @@ export function createChatStore() {
         default:
           break
       }
+    }
+
+    /** 用当前 activeTurn 续订事件流；短暂断线重试一次，其余收尾/410/错误在此落状态。 */
+    const followActive = async (sessionId: string, controller: AbortController): Promise<void> => {
+      const isCurrent = (): boolean => activeStream === controller
+      const turnId = activeTurn?.turnId
+      if (!turnId) return
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        let reason: EndReason | null = null
+        try {
+          await resumeTurn({
+            turnId,
+            after: activeTurn?.cursor ?? 0,
+            signal: controller.signal,
+            onEvent: (event) => {
+              if (!isCurrent()) return
+              if (typeof event.cursor === 'number' && activeTurn) {
+                activeTurn.cursor = Math.max(activeTurn.cursor, event.cursor)
+                writePendingTurn(sessionId, activeTurn)
+              }
+              dispatch(event)
+            },
+            onEnd: (end) => {
+              if (!isCurrent()) return
+              reason = end
+              if (end === 'closed') return
+              clearPendingTurn(sessionId)
+              if (end !== 'error') get().endTurn(end)
+            },
+          })
+        } catch (err) {
+          if (!isCurrent()) return
+          if (err instanceof ApiError && (err.status === 410 || err.status === 404)) {
+            clearPendingTurn(sessionId)
+            activeTurn = null
+            set({ lastSubmissionId: null })
+            set({ resyncAt: Date.now() })
+            get().failTurn('回合已不可恢复，已按已保存的对话显示。')
+            return
+          }
+          if (reason === 'closed') continue
+          const text = err instanceof Error ? err.message : String(err)
+          if (get().busy) get().failTurn(text)
+          else get().setNotice({ kind: 'error', text })
+          return
+        }
+        if (reason !== null && reason !== 'closed') return
+      }
+      // 续订仍断开：保留挂起记录与已生成内容；刷新后从服务端历史重建。
+      if (isCurrent() && get().busy) get().endTurn('closed')
     }
 
     return {
@@ -206,6 +279,8 @@ export function createChatStore() {
       scriptCard: null,
       dataCard: null,
       softWarn: false,
+      lastSubmissionId: null,
+      resyncAt: 0,
 
       setSession(sessionId, history) {
         resetSession(sessionId, history)
@@ -215,7 +290,7 @@ export function createChatStore() {
         resetSession(null, [])
       },
 
-      beginTurn(prompt) {
+      beginTurn(prompt, append = true) {
         localSeq += 1
         const user: WireMessage = {
           id: -localSeq,
@@ -228,7 +303,7 @@ export function createChatStore() {
           pending_script: null,
         }
         set((state) => ({
-          history: [...state.history, user],
+          history: append ? [...state.history, user] : state.history,
           draft: '',
           reasoning: emptyReasoning(),
           busy: true,
@@ -322,8 +397,10 @@ export function createChatStore() {
           const results = hasCharts ? message.results : { ...message.results, charts: state.charts }
           const reasoning = pauseReasoning(state.reasoning, Date.now())
           const hasReasoning = reasoning.text.length > 0
+          // 续接已完成回合时历史里可能已有这条助手消息，不能再追加一次。
+          const known = state.history.some((item) => item.id === message.id)
           return {
-            history: [...state.history, { ...message, results }],
+            history: known ? state.history : [...state.history, { ...message, results }],
             draft: '',
             reasoning: hasReasoning ? { ...reasoning, messageId: message.id } : reasoning,
           }
@@ -337,6 +414,8 @@ export function createChatStore() {
       endTurn(reason) {
         if (!get().busy) return // 幂等：重复收尾不改状态
         const state = get()
+        // 回合已定稿：之后的重试是新提交，不该回放旧回合。
+        if (reason === 'done') set({ lastSubmissionId: null })
         const hasReasoning = state.reasoning.text.length > 0
         if (reason === 'done') {
           set({
@@ -436,46 +515,130 @@ export function createChatStore() {
         })
       },
 
-      async send(prompt, researchContext) {
+      async send(prompt, researchContext, reuseSubmissionId) {
         const { sessionId, busy } = get()
         if (busy || !sessionId) return
 
-        get().beginTurn(prompt)
+        // 重试回放：用户消息已在 history 里，服务端也不会重复落库。
+        get().beginTurn(prompt, reuseSubmissionId === undefined)
         const controller = new AbortController()
         activeStream = controller
+        activeTurn = null
+        pendingStop = false
+        const submissionId =
+          reuseSubmissionId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+        set({ lastSubmissionId: submissionId })
         // 切会话或已换流后，迟到事件/收尾不得改写新会话状态。
         const isCurrent = (): boolean => activeStream === controller
+        // 短暂断线且已有回合身份时，保留 busy 与草稿，稍后按游标自动续订一次。
+        let reconnect = false
+        const remember = (): void => {
+          if (activeTurn) writePendingTurn(sessionId, activeTurn)
+        }
         try {
           await streamChat({
             sessionId,
             prompt,
             researchContext,
+            submissionId,
             signal: controller.signal,
+            onTurnId: (turnId) => {
+              if (!isCurrent()) return
+              activeTurn = { turnId, cursor: 0, submissionId }
+              remember()
+              if (pendingStop) void stopTurn(sessionId, turnId).catch(() => undefined)
+            },
             onEvent: (event) => {
-              if (isCurrent()) dispatch(event)
+              if (!isCurrent()) return
+              if (typeof event.cursor === 'number' && activeTurn) {
+                activeTurn.cursor = Math.max(activeTurn.cursor, event.cursor)
+                remember()
+              }
+              dispatch(event)
             },
             onEnd: (reason) => {
               if (!isCurrent()) return
+              if (reason === 'closed' && activeTurn) {
+                reconnect = true
+                return
+              }
+              // closed 保留挂起记录，刷新或稍后重连仍可续接。
+              if (reason !== 'closed') clearPendingTurn(sessionId)
               // error 的收尾由 error 事件或 catch 完成，这里不覆盖其 notice（约束 2）
               if (reason !== 'error') get().endTurn(reason)
             },
           })
         } catch (err) {
           if (!isCurrent()) return
-          const text = err instanceof Error ? err.message : String(err)
-          if (get().busy) {
-            get().failTurn(text)
-          } else {
-            // busy 已被 error 事件收尾时，直接写提示
-            get().setNotice({ kind: 'error', text })
+          // onEnd(closed) 已经标记要续订；这里的抛错只表示连接断了，不再报错。
+          if (!reconnect) {
+            const text = err instanceof Error ? err.message : String(err)
+            if (get().busy) {
+              get().failTurn(text)
+            } else {
+              // busy 已被 error 事件收尾时，直接写提示
+              get().setNotice({ kind: 'error', text })
+            }
           }
         } finally {
           if (isCurrent()) activeStream = null
         }
+        if (reconnect && activeTurn && get().busy) {
+          const next = new AbortController()
+          activeStream = next
+          await followActive(sessionId, next)
+          if (activeStream === next) activeStream = null
+        }
       },
 
       stop() {
-        activeStream?.abort()
+        const { sessionId } = get()
+        const turn = activeTurn
+        if (!turn || !sessionId) {
+          // 还没拿到 turn_id 就 abort 会让服务端回合继续占锁；记住意图，等身份到了再停。
+          if (activeStream) pendingStop = true
+          return
+        }
+        // 显式停止交给服务端：worker 正常收尾落库，随后同一事件流会收到 done。
+        void stopTurn(sessionId, turn.turnId).catch((err: unknown) => {
+          if (err instanceof ApiError && (err.status === 410 || err.status === 404)) {
+            clearPendingTurn(sessionId)
+            activeTurn = null
+            set({ lastSubmissionId: null })
+            set({ resyncAt: Date.now() })
+            get().failTurn('回合已不可恢复；请以已保存的对话为准。')
+            return
+          }
+          get().setNotice({
+            kind: 'error',
+            text: err instanceof Error ? err.message : String(err),
+          })
+        })
+      },
+
+      async resume() {
+        const { sessionId, busy } = get()
+        if (!sessionId || busy) return
+        const pending = readPendingTurn(sessionId)
+        if (!pending) return
+
+        activeTurn = { ...pending }
+        if (pending.submissionId) set({ lastSubmissionId: pending.submissionId })
+        const controller = new AbortController()
+        activeStream = controller
+        const isCurrent = (): boolean => activeStream === controller
+        set({
+          busy: true,
+          draft: '',
+          reasoning: emptyReasoning(),
+          tools: [],
+          notice: null,
+          charts: [],
+          scriptCard: null,
+          dataCard: null,
+        })
+        await followActive(sessionId, controller)
+        if (isCurrent()) activeStream = null
       },
     }
   })
