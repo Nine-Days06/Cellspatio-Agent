@@ -140,6 +140,20 @@ export interface ProjectRunDetail {
   readonly: true
 }
 
+/** GET /api/projects/{id}/runs/{session}/{run}/clusters/{attempt}/umap：无逐细胞 barcode。 */
+export interface ProjectRunUmap {
+  run_id: string
+  attempt_id: string
+  pca_attempt_id: string | null
+  filter_attempt_id: string | null
+  status: string
+  blocked: string[]
+  cells: number | null
+  clusters: number | null
+  points: { x: number; y: number; cluster_id: string }[] | null
+  cluster_sizes: { cluster_id: string; cells: number; proportion: number }[] | null
+}
+
 /** GET /api/status：状态栏遥测；未知字段为 null。 */
 export interface StatusSnapshot {
   service: 'ok'

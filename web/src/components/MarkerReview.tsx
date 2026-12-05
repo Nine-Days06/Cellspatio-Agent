@@ -11,10 +11,10 @@ import { useStageReview } from '@/lib/useStageReview'
 import type { MarkerCandidate, MarkerState } from '@/lib/types'
 import { AnalysisImage } from '@/components/AnalysisImage'
 
-type Source = { sessionId: string; runId: string; filterAttemptId: string; pcaAttemptId: string; clusterAttemptId: string }
+export type MarkerSource = { sessionId: string; runId: string; filterAttemptId: string; pcaAttemptId: string; clusterAttemptId: string }
 
 /** 只读分页与绘图始终绑定确切 attempt；切换身份丢弃旧响应。 */
-function MarkerTable({ source, attemptId }: { source: Source; attemptId: string }) {
+export function MarkerTable({ source, attemptId, clusterId = null }: { source: MarkerSource; attemptId: string; clusterId?: string | null }) {
   const [rows, setRows] = useState<MarkerCandidate[]>([])
   const [total, setTotal] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
@@ -46,6 +46,7 @@ function MarkerTable({ source, attemptId }: { source: Source; attemptId: string 
           { sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId },
           attemptId,
           offset,
+          clusterId,
         )
         if (ignore) return
         all = all.concat(page.rows)
@@ -63,7 +64,7 @@ function MarkerTable({ source, attemptId }: { source: Source; attemptId: string 
       }
     })
     return () => { ignore = true }
-  }, [sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId, attemptId])
+  }, [sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId, attemptId, clusterId])
   const columns = useMemo<ColumnDef<MarkerCandidate, unknown>[]>(() => [
     { accessorKey: 'cluster_id', header: '簇', size: 70 },
     { accessorKey: 'feature_id', header: '原 feature ID', size: 150 },
@@ -158,7 +159,7 @@ function MarkerTable({ source, attemptId }: { source: Source; attemptId: string 
 }
 
 /** 人工接受与 marker 是两次独立明确动作；恢复、刷新与失败只 GET。 */
-export function MarkerReview({ sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId, revision, disabled = false, onRunning, onRecorded }: Source & {
+export function MarkerReview({ sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId, revision, disabled = false, onRunning, onRecorded }: MarkerSource & {
   revision: number; disabled?: boolean; onRunning?: (active: boolean) => void; onRecorded?: () => void
 }) {
   const source = { sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId }

@@ -25,6 +25,7 @@ CONTRACTS = [
     ("src/api/project_runs.py", "_input_summary", "RunInputSummary"),
     ("src/api/project_runs.py", "run_detail", "ProjectRunDetail"),
     ("src/api/routes_runs.py", "list_runs", "ProjectRunsResponse"),
+    ("src/api/routes_runs.py", "get_run_umap", "ProjectRunUmap"),
 ]
 
 # 边界：以下类型无法静态解析，递归到此跳过，只保留外层键校验。

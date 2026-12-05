@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, FileImage, FileText, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ClusterExplorer } from '@/components/ClusterExplorer'
 import { fetchProjectRunArtifact } from '@/lib/api'
 import { navigate, useSearch } from '@/lib/navigation'
 import { useProjectRun, useProjectRuns, useProjects } from '@/lib/queries'
@@ -305,6 +306,15 @@ function StageSection({
             ))}
           </div>
         </div>
+      ) : null}
+
+      {stage.id === 'cluster' ? (
+        <ClusterExplorer
+          projectId={projectId}
+          sessionId={sessionId}
+          runId={runId}
+          attempts={stage.attempts}
+        />
       ) : null}
     </section>
   )

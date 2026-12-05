@@ -18,6 +18,7 @@ import type {
   Project,
   ProjectRunDetail,
   ProjectRunsResponse,
+  ProjectRunUmap,
   UsageSummary,
   WorkspaceResponse,
   LoginResponse,
@@ -137,6 +138,17 @@ export function fetchProjectRunArtifact(
 ): Promise<Response> {
   return requestResponse(
     projectRunArtifactPath(projectId, sessionId, runId, stage, attemptId, name),
+  )
+}
+
+export function fetchProjectRunUmap(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  attemptId: string,
+): Promise<ProjectRunUmap> {
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/clusters/${encodeURIComponent(attemptId)}/umap`,
   )
 }
 
@@ -281,8 +293,9 @@ export function markerDiagnosticPath(source: MarkerSource, attemptId: string): s
   return `${markerPath(source)}/${encodeURIComponent(attemptId)}/diagnostic`
 }
 
-export function fetchMarkerCandidates(source: MarkerSource, attemptId: string, offset: number): Promise<MarkerPage> {
-  return requestJson(`${markerPath(source)}/${encodeURIComponent(attemptId)}/candidates?offset=${offset}&limit=100`)
+export function fetchMarkerCandidates(source: MarkerSource, attemptId: string, offset: number, clusterId?: string | null): Promise<MarkerPage> {
+  const cluster = clusterId == null ? '' : `&cluster_id=${encodeURIComponent(clusterId)}`
+  return requestJson(`${markerPath(source)}/${encodeURIComponent(attemptId)}/candidates?offset=${offset}&limit=100${cluster}`)
 }
 
 export function reviewMarkers(source: MarkerSource, attemptId: string, decision: 'accepted' | 'rejected', revision: number, reason: string): Promise<MarkerState> {

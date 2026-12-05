@@ -300,8 +300,9 @@ def candidates(
     store: StoreDep,
     offset: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=100),
+    cluster_id: str | None = Query(None, max_length=32),
 ) -> dict[str, Any]:
-    """身份核对后分页返回候选统计；不返回路径、逐细胞表达或自由文本依据。"""
+    """身份核对后分页返回候选统计；可按簇过滤，不返回路径、逐细胞表达或自由文本依据。"""
     try:
         run = require_run(store, session_id, run_id)
         _associated(run, filter_attempt_id, pca_attempt_id, cluster_attempt_id)
@@ -315,6 +316,8 @@ def candidates(
             attempt=attempt, name="markers.csv", identity_error="marker 候选身份变化"
         )
         rows = list(csv.DictReader(io.StringIO(artifact.data.decode("utf-8-sig"))))
+        if cluster_id is not None:
+            rows = [row for row in rows if row["cluster_id"] == cluster_id]
         response.headers["Cache-Control"] = "no-store"
         page = [
             {**{k: r[k] for k in MARKER_FIELDS[:4]}, **{k: float(r[k]) for k in MARKER_FIELDS[4:]}}
@@ -324,7 +327,7 @@ def candidates(
             "attempt_id": attempt_id,
             "binding_sha256": attempt["binding_sha256"],
             "scientific_status": "unreviewed",
-            "total": summary["marker_rows"],
+            "total": len(rows) if cluster_id is not None else summary["marker_rows"],
             "offset": offset,
             "limit": limit,
             "rows": page,

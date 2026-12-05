@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from src.analysis.sc_cluster import checked_completed_cluster
+from src.analysis.sc_pca import DIMENSION_RECORD_VERSION
 from src.api.deps import StoreDep
+from src.api.errors import EVIDENCE_ERRORS
 from src.api.project_runs import SAFE_ARTIFACTS, read_artifact, run_detail, run_summary
-from src.api.stage_lookup import run_qc_root
+from src.api.stage_lookup import require_parent, run_qc_root
+from src.api.verified_artifact import read_verified_artifact
+from src.stage_defs import CLUSTER, PCA
 from src.ui.run_snapshot import RunSnapshot
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["project-runs"])
@@ -111,3 +118,79 @@ def get_artifact(
         media_type=media_type,
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _verified_rows(attempt: dict[str, Any], name: str) -> list[dict[str, str]]:
+    """登记身份核对通过后才解析 CSV；不落盘、不回传逐细胞标识。"""
+    artifact = read_verified_artifact(attempt=attempt, name=name, identity_error=f"{name} 身份变化")
+    return list(csv.DictReader(io.StringIO(artifact.data.decode("utf-8-sig"))))
+
+
+@router.get("/runs/{session_id}/{run_id}/clusters/{attempt_id}/umap")
+def get_run_umap(
+    project_id: str,
+    session_id: str,
+    run_id: str,
+    attempt_id: str,
+    request: Request,
+    response: Response,
+    store: StoreDep,
+) -> dict[str, Any]:
+    """交互式 UMAP：只回坐标、簇标签与簇大小，逐细胞 barcode 不出后端。"""
+    _project(store, project_id)
+    _, run = _run(store, project_id, session_id, run_id)
+    attempt = run.attempt(CLUSTER.name, attempt_id)
+    if attempt is None:
+        raise HTTPException(404, "聚类尝试不存在")
+    root, blocked = _root(request, run)
+    pca_attempt_id = attempt.get("pca_attempt_id") or ""
+    pca = run.attempt(PCA.name, pca_attempt_id)
+    if pca is None:
+        raise HTTPException(404, "PCA 关联不存在")
+    filter_attempt_id = require_parent(run, pca["filter_attempt_id"])["attempt_id"]
+    points: list[dict[str, Any]] | None = None
+    sizes: list[dict[str, Any]] | None = None
+    cells = clusters = None
+    messages: list[str] = []
+    if attempt["status"] != "completed":
+        messages.append("聚类尝试未完成；不会显示交互式坐标")
+    elif root is None:
+        raise HTTPException(409, blocked or "QC 目录不可读取")
+    else:
+        try:
+            summary = checked_completed_cluster(run, attempt, root, DIMENSION_RECORD_VERSION)
+            coords = _verified_rows(attempt, "umap_embeddings.csv")
+            labels = _verified_rows(attempt, "clusters.csv")
+            points = [
+                {
+                    "x": float(point["UMAP_1"]),
+                    "y": float(point["UMAP_2"]),
+                    "cluster_id": label["cluster_id"],
+                }
+                for point, label in zip(coords, labels, strict=True)
+            ]
+            sizes = [
+                {
+                    "cluster_id": row["cluster_id"],
+                    "cells": row["cells"],
+                    "proportion": row["proportion"],
+                }
+                for row in summary["cluster_sizes"]
+            ]
+            cells = summary["cells"]
+            clusters = summary["clusters"]
+        except EVIDENCE_ERRORS as exc:
+            raise HTTPException(409, "UMAP 坐标或聚类标签与登记身份不符，不能用于复核") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "run_id": run["run_id"],
+        "attempt_id": attempt["attempt_id"],
+        "pca_attempt_id": pca_attempt_id,
+        "filter_attempt_id": filter_attempt_id,
+        "status": attempt["status"],
+        "blocked": messages,
+        "cells": cells,
+        "clusters": clusters,
+        "points": points,
+        "cluster_sizes": sizes,
+    }

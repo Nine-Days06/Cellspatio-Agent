@@ -17,6 +17,8 @@
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
 | `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话 |
 | `web/src/pages/RunsPage.tsx` | 项目运行只读页：`?project=&session=&run=` 定位运行，展示跨会话运行索引、阶段尝试、人工复核历史与经校验产物；不执行 R、不审批、不登记 |
+| `web/src/components/ClusterExplorer.tsx` | 运行详情内的只读聚类探索：按已完成尝试渲染交互式 UMAP（点选/簇列表选中同一簇）、该簇 marker 候选与执行/复核两行事实；切换尝试清空选择并丢弃旧响应，失败时只提供已校验静态诊断图 |
+| `web/src/components/MarkerReview.tsx` | marker 复核与候选表；`MarkerTable` 支持 `clusterId` 只读过滤，绑定 run + 聚类尝试 + marker 尝试 |
 | `web/src/components/AppChrome.tsx` | 共享外壳：`AppShell`（标题栏 + 导航 + 内容槽 + 可选页脚）/ `AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail`（窄屏底部横栏、`md+` 左侧竖栏）/ `StatusBar` / `AppFooter`；工作台栏的项目按钮切换项目栏显隐 |
 | `web/src/lib/routeState.ts` | 会话级路由状态：内存版滚动位置与局部 UI 状态（`useRouteState`/`useRememberScroll`），整页刷新即清空 |
 | `web/src/lib/queries.ts` | TanStack Query 查询层：sessions/projects/messages/sidebar/stages/project-runs/knowledge 的 key 与 hooks，只读列表 staleTime 30s |
