@@ -818,6 +818,63 @@ describe('send：SSE 接线', () => {
     await again
   })
 
+  it('断线后用重试回放同一提交，done 会替换半截回答而不是再追加', async () => {
+    const first = holdStream()
+    useChatStore.getState().setSession('s1', [])
+    const pending = useChatStore.getState().send('hi')
+    const options = vi.mocked(streamChat).mock.calls[0][0]
+    options.onTurnId?.('turn-8')
+    options.onEvent({ type: 'delta', text: '半截', cursor: 1 })
+    vi.mocked(resumeTurn).mockImplementation(async (resumeOptions) =>
+      resumeOptions.onEnd('closed'),
+    )
+    options.onEnd?.('closed')
+    first.release()
+    await pending
+    expect(useChatStore.getState().history.at(-1)).toMatchObject({ content: '半截' })
+
+    const submissionId = useChatStore.getState().lastSubmissionId ?? undefined
+    const retry = holdStream()
+    const again = useChatStore.getState().send('hi', undefined, submissionId)
+    retry.ctl.onEvent?.({
+      type: 'done',
+      cursor: 2,
+      message_id: 9,
+      message: assistant({ id: 9, content: '半截补齐' }),
+    })
+    retry.ctl.onEnd?.('done')
+    retry.release()
+    await again
+
+    const assistants = useChatStore.getState().history.filter((m) => m.role === 'assistant')
+    expect(assistants).toHaveLength(1)
+    expect(assistants[0]).toMatchObject({ id: 9, content: '半截补齐' })
+  })
+
+  it('出错留下的半截回答，用原提交身份重试成功后同样被替换', async () => {
+    useChatStore.getState().setSession('s1', [])
+    useChatStore.getState().beginTurn('hi')
+    useChatStore.getState().appendDelta('半截')
+    useChatStore.setState({ lastSubmissionId: 'sub-1' })
+    useChatStore.getState().failTurn('上游超时')
+
+    const retry = holdStream()
+    const again = useChatStore.getState().send('hi', undefined, 'sub-1')
+    retry.ctl.onEvent?.({
+      type: 'done',
+      cursor: 1,
+      message_id: 10,
+      message: assistant({ id: 10, content: '完整回答' }),
+    })
+    retry.ctl.onEnd?.('done')
+    retry.release()
+    await again
+
+    const assistants = useChatStore.getState().history.filter((m) => m.role === 'assistant')
+    expect(assistants).toHaveLength(1)
+    expect(assistants[0]).toMatchObject({ id: 10, content: '完整回答' })
+  })
+
   it('收到回合身份后写入挂起记录，done 时清除', async () => {
     const { ctl, release } = holdStream()
     useChatStore.getState().setSession('s1', [])
@@ -894,6 +951,51 @@ describe('send：SSE 接线', () => {
     expect(useChatStore.getState().busy).toBe(false)
     expect(useChatStore.getState().history.at(-1)).toMatchObject({ id: 5 })
     expect(readPendingTurn('s1')).toBeNull()
+  })
+
+  it('断线留下的半截回答在续接 done 时被定稿消息替换，不留重复', async () => {
+    const { ctl, release } = holdStream()
+    // 首次续订两次都断线：走 endTurn('closed')，半截回答落成本地消息。
+    vi.mocked(resumeTurn).mockImplementation(async (options) => options.onEnd('closed'))
+    useChatStore.getState().setSession('s1', [])
+    const pending = useChatStore.getState().send('hi')
+    const options = vi.mocked(streamChat).mock.calls[0][0]
+
+    options.onTurnId?.('turn-11')
+    options.onEvent({ type: 'delta', text: '半截', cursor: 2 })
+    ctl.onEnd?.('closed')
+    release()
+    await pending
+
+    expect(useChatStore.getState().history.at(-1)).toMatchObject({ content: '半截' })
+    expect(readPendingTurn('s1')).toMatchObject({ turnId: 'turn-11', cursor: 2 })
+
+    // 再次续接成功：定稿消息应替换那条半截回答，而不是追加。
+    const held: { onEvent?: (event: SseEvent) => void; onEnd?: (reason: EndReason) => void } = {}
+    let releaseResume = () => {}
+    const resumeGate = new Promise<void>((resolve) => {
+      releaseResume = () => resolve(undefined)
+    })
+    vi.mocked(resumeTurn).mockImplementationOnce((resumeOptions) => {
+      held.onEvent = resumeOptions.onEvent
+      held.onEnd = resumeOptions.onEnd
+      return resumeGate
+    })
+    const resumed = useChatStore.getState().resume()
+    held.onEvent?.({
+      type: 'done',
+      cursor: 3,
+      message_id: 6,
+      message: assistant({ id: 6, content: '半截补齐' }),
+    })
+    held.onEnd?.('done')
+    releaseResume()
+    await resumed
+
+    const assistants = useChatStore.getState().history.filter((m) => m.role === 'assistant')
+    expect(assistants).toHaveLength(1)
+    expect(assistants[0]).toMatchObject({ id: 6, content: '半截补齐' })
+    expect(useChatStore.getState().notice).toBeNull()
   })
 
   it('stop 请求服务端停止而不是断开本地流', async () => {

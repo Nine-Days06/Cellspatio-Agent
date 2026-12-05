@@ -34,6 +34,7 @@ import type {
   StatusSnapshot,
 } from '@/lib/types'
 import { jsonHeaders, requestJson, requestResponse } from '@/lib/http'
+import { clearAllPendingTurns } from '@/lib/turnResume'
 
 export { ApiError } from '@/lib/http'
 
@@ -289,7 +290,11 @@ export function login(username: string, password: string): Promise<LoginResponse
 }
 
 export function logout(): Promise<{ ok: boolean }> {
-  return requestJson('/api/auth/logout', { method: 'POST' })
+  // 登出后换工作区，旧会话的挂起回合已无意义，避免下次进入误发续接。
+  return requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }).then((body) => {
+    clearAllPendingTurns()
+    return body
+  })
 }
 
 export function confirmAction(body: ConfirmRequestBody): Promise<{ message: WireMessage }> {

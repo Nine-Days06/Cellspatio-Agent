@@ -91,6 +91,8 @@ async def chat(body: ChatRequest, request: Request, store: StoreDep) -> Streamin
             if existing.request_key != request_key:
                 raise HTTPException(status_code=409, detail="同一提交身份的内容不一致")
             return _replay(existing)
+        if turn_registry.is_evicted(body.session_id, body.submission_id):
+            raise HTTPException(status_code=410, detail="回合缓冲已过期；请以已保存的会话消息为准")
 
     # 锁要跨 worker 生命周期，不能用 with 包住路由本体的返回。
     guard = ExitStack()

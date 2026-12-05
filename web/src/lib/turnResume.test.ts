@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  clearAllPendingTurns,
   clearPendingTurn,
   readPendingTurn,
   writePendingTurn,
@@ -25,5 +26,17 @@ describe('turnResume', () => {
 
     sessionStorage.setItem('cellspatio.turn.s1', '{bad json')
     expect(readPendingTurn('s1')).toBeNull()
+  })
+
+  it('登出清理只删挂起回合，保留其他本地偏好', () => {
+    writePendingTurn('s1', { turnId: 't1', cursor: 1 })
+    writePendingTurn('s2', { turnId: 't2', cursor: 2 })
+    sessionStorage.setItem('cellspatio.session.s1', 'keep')
+
+    clearAllPendingTurns()
+
+    expect(readPendingTurn('s1')).toBeNull()
+    expect(readPendingTurn('s2')).toBeNull()
+    expect(sessionStorage.getItem('cellspatio.session.s1')).toBe('keep')
   })
 })

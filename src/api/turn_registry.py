@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,6 +18,8 @@ from src.api.events import sse_frame
 # shortcut: 单回合只保留最近 MAX_EVENTS 条事件，更早游标的续接返回 410；知识问答远达不到。
 MAX_EVENTS = 20000
 MAX_FINISHED_TURNS = 20
+# 墓碑只回答「这个提交身份早已发生」，不需要保留内容；上限防止内存随历史增长。
+MAX_EVICTED_SUBMISSIONS = 200
 TERMINAL_TYPES = ("done", "error")
 # 等待新事件的兜底轮询间隔；事件到达会立即唤醒，不依赖该值。
 WAIT_TIMEOUT = 30
@@ -50,6 +53,7 @@ class TurnRegistry:
         self._by_id: dict[str, Turn] = {}
         self._by_submission: dict[tuple[str, str], Turn] = {}
         self._session_turns: dict[str, list[Turn]] = {}
+        self._evicted: OrderedDict[tuple[str, str], None] = OrderedDict()
 
     def clear(self) -> None:
         """测试与进程重启用：丢弃全部回合。"""
@@ -57,11 +61,17 @@ class TurnRegistry:
             self._by_id.clear()
             self._by_submission.clear()
             self._session_turns.clear()
+            self._evicted.clear()
 
     def find(self, session_id: str, submission_id: str) -> Turn | None:
         """按客户端提交身份查回合；用于响应丢失后的重试去重。"""
         with self._lock:
             return self._by_submission.get((session_id, submission_id))
+
+    def is_evicted(self, session_id: str, submission_id: str) -> bool:
+        """该提交身份对应的回合已超出保留窗口：重试应判 410，而不是再跑一次。"""
+        with self._lock:
+            return (session_id, submission_id) in self._evicted
 
     def create(
         self,
@@ -85,7 +95,12 @@ class TurnRegistry:
         """调用方已持锁。"""
         self._by_id.pop(turn.turn_id, None)
         if turn.submission_id:
-            self._by_submission.pop((turn.session_id, turn.submission_id), None)
+            key = (turn.session_id, turn.submission_id)
+            self._by_submission.pop(key, None)
+            self._evicted[key] = None
+            self._evicted.move_to_end(key)
+            while len(self._evicted) > MAX_EVICTED_SUBMISSIONS:
+                self._evicted.popitem(last=False)
 
     def get(self, turn_id: str) -> Turn:
         """按 turn_id 取回合；未知（含重启后）抛 TurnGone。"""

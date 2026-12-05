@@ -846,7 +846,11 @@ export function ChatPage() {
                 type="button"
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                 onClick={() => {
-                  void logout().then(() => navigate('/'))
+                  void logout().then(() => {
+                    // 登出后旧流不能再把挂起记录写回 sessionStorage。
+                    clearSession()
+                    navigate('/')
+                  })
                 }}
               >
                 <LogOut className="size-3.5" />

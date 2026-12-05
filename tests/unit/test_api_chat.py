@@ -489,6 +489,27 @@ def test_same_submission_with_different_prompt_is_409(client):
     assert "内容不一致" in response.json()["detail"]
 
 
+def test_evicted_submission_returns_410_without_rerun(client, monkeypatch):
+    """回合被保留窗口淘汰后，同身份重试不能悄悄再跑一次模型。"""
+    from src.api import turn_registry as registry_module
+
+    monkeypatch.setattr(registry_module, "MAX_FINISHED_TURNS", 1)
+    sid = _new_session(client)
+    runtime = FakeRuntime()
+    client.app.state.agent.agent_runtime = runtime
+    _stream_body(client, {"session_id": sid, "prompt": "问题", "submission_id": "late"})
+    _stream_body(client, {"session_id": sid, "prompt": "另一问", "submission_id": "other"})
+    calls = len(runtime.calls)
+
+    response, _ = _stream_body(
+        client, {"session_id": sid, "prompt": "问题", "submission_id": "late"}
+    )
+
+    assert response.status_code == 410
+    assert "已保存" in response.json()["detail"]
+    assert len(runtime.calls) == calls
+
+
 def test_resume_replays_after_cursor_without_persisting(client):
     sid = _new_session(client)
     client.app.state.agent.agent_runtime = FakeRuntime(

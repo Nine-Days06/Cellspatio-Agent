@@ -138,6 +138,8 @@ export function createChatStore() {
   let activeTurn: { turnId: string; cursor: number; submissionId?: string } | null = null
   /** 响应头尚未返回时用户已点停止；拿到 turn_id 后补发服务端停止。 */
   let pendingStop = false
+  /** 断线收尾时落进历史的本地半截回答；续接到 done 时用定稿消息替换它。 */
+  let activePartialId: number | null = null
 
   return create<ChatState>((set, get) => {
     const resetSession = (sessionId: string | null, history: WireMessage[]): void => {
@@ -145,6 +147,7 @@ export function createChatStore() {
       activeStream = null
       activeTurn = null
       pendingStop = false
+      activePartialId = null
       set({
         sessionId,
         history,
@@ -392,11 +395,25 @@ export function createChatStore() {
       },
 
       finalizeTurn(message) {
+        const partialId = activePartialId
+        activePartialId = null
         set((state) => {
           const hasCharts = (message.results?.charts?.length ?? 0) > 0
           const results = hasCharts ? message.results : { ...message.results, charts: state.charts }
           const reasoning = pauseReasoning(state.reasoning, Date.now())
           const hasReasoning = reasoning.text.length > 0
+          if (partialId !== null) {
+            const index = state.history.findIndex((item) => item.id === partialId)
+            if (index >= 0) {
+              const history = [...state.history]
+              history[index] = { ...message, results }
+              return {
+                history,
+                draft: '',
+                reasoning: hasReasoning ? { ...reasoning, messageId: message.id } : reasoning,
+              }
+            }
+          }
           // 续接已完成回合时历史里可能已有这条助手消息，不能再追加一次。
           const known = state.history.some((item) => item.id === message.id)
           return {
@@ -422,6 +439,7 @@ export function createChatStore() {
             busy: false,
             tools: [],
             draft: '',
+            notice: null,
             reasoning: pauseReasoning(state.reasoning, Date.now()),
           })
           return
@@ -455,9 +473,6 @@ export function createChatStore() {
           tools: [],
           draft: '',
           history: [...state.history, partial],
-          reasoning: hasReasoning
-            ? { ...pauseReasoning(state.reasoning, Date.now()), messageId: partial.id }
-            : emptyReasoning(),
           notice:
             reason === 'aborted'
               ? {
@@ -472,7 +487,12 @@ export function createChatStore() {
                     ? '连接中断，回答可能不完整。'
                     : '连接中断，已保留本次思考。',
                 },
+          reasoning: hasReasoning
+            ? { ...pauseReasoning(state.reasoning, Date.now()), messageId: partial.id }
+            : emptyReasoning(),
         })
+        // 只有断线留下的半截会被服务端定稿替换；用户主动停止不再续接。
+        if (reason === 'closed') activePartialId = partial.id
       },
 
       failTurn(message) {
@@ -513,6 +533,8 @@ export function createChatStore() {
               : emptyReasoning(),
           notice,
         })
+        // 传输失败仍可用原提交身份重试，届时 done 要替换这条半截。
+        activePartialId = partial.id
       },
 
       async send(prompt, researchContext, reuseSubmissionId) {
@@ -521,6 +543,8 @@ export function createChatStore() {
 
         // 重试回放：用户消息已在 history 里，服务端也不会重复落库。
         get().beginTurn(prompt, reuseSubmissionId === undefined)
+        // 新提交会开启新一轮；回放同一提交则保留断线半截，等 done 原位替换。
+        if (reuseSubmissionId === undefined) activePartialId = null
         const controller = new AbortController()
         activeStream = controller
         activeTurn = null
@@ -570,6 +594,14 @@ export function createChatStore() {
           })
         } catch (err) {
           if (!isCurrent()) return
+          if (err instanceof ApiError && (err.status === 410 || err.status === 404)) {
+            // 该提交已被淘汰：再重试只会重复 410，按已保存历史重新同步。
+            clearPendingTurn(sessionId)
+            activeTurn = null
+            set({ lastSubmissionId: null, resyncAt: Date.now() })
+            get().failTurn('回合已不可恢复；请以已保存的对话为准。')
+            return
+          }
           // onEnd(closed) 已经标记要续订；这里的抛错只表示连接断了，不再报错。
           if (!reconnect) {
             const text = err instanceof Error ? err.message : String(err)

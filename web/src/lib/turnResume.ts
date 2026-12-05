@@ -7,7 +7,9 @@ export interface PendingTurn {
   submissionId?: string
 }
 
-const key = (sessionId: string) => `cellspatio.turn.${sessionId}`
+const PREFIX = 'cellspatio.turn.'
+
+const key = (sessionId: string) => `${PREFIX}${sessionId}`
 
 export function readPendingTurn(sessionId: string): PendingTurn | null {
   try {
@@ -36,6 +38,16 @@ export function writePendingTurn(sessionId: string, pending: PendingTurn): void 
 export function clearPendingTurn(sessionId: string): void {
   try {
     sessionStorage.removeItem(key(sessionId))
+  } catch {
+    // 同上
+  }
+}
+
+/** 登出后换工作区，旧会话的挂起记录不再可用，全部丢弃。 */
+export function clearAllPendingTurns(): void {
+  try {
+    const stale = Object.keys(sessionStorage).filter((name) => name.startsWith(PREFIX))
+    for (const name of stale) sessionStorage.removeItem(name)
   } catch {
     // 同上
   }

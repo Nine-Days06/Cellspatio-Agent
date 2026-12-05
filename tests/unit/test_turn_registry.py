@@ -33,6 +33,32 @@ def test_submission_identity_finds_existing_turn(registry):
     assert registry.find("s2", "sub") is None
 
 
+def test_evicted_submission_is_remembered_as_tombstone(registry, monkeypatch):
+    monkeypatch.setattr(registry_module, "MAX_FINISHED_TURNS", 1)
+    first = registry.create("s1", "sub", "key")
+    registry.finish(first)
+    registry.create("s1", "next", "key")
+
+    assert registry.find("s1", "sub") is None
+    assert registry.is_evicted("s1", "sub") is True
+    assert registry.is_evicted("s1", "next") is False
+
+
+def test_tombstones_are_bounded_and_cleared(registry, monkeypatch):
+    monkeypatch.setattr(registry_module, "MAX_FINISHED_TURNS", 1)
+    monkeypatch.setattr(registry_module, "MAX_EVICTED_SUBMISSIONS", 1)
+    for submission in ("old", "new"):
+        turn = registry.create("s1", submission, "key")
+        registry.finish(turn)
+    registry.create("s1", "live", "key")
+
+    assert registry.is_evicted("s1", "new") is True
+    assert registry.is_evicted("s1", "old") is False
+
+    registry.clear()
+    assert registry.is_evicted("s1", "new") is False
+
+
 def test_stop_only_lets_terminal_events_through(registry):
     turn = registry.create("s1", None, "key")
     registry.stop(turn)

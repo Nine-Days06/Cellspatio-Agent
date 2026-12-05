@@ -32,7 +32,8 @@
 
 - API 路由只做参数解析、锁区间和错误映射；状态变化落到 `src/ui/` 或 `src/analysis/`。
 - 对话回合身份与可续接事件缓冲只在 `src/api/turn_registry.py` 内存中维护，不持久化；
-  进程重启后一律按不可恢复（410）处理，绝不重派。
+  进程重启后一律按不可恢复（410）处理，绝不重派。已完成回合被淘汰时留下有界墓碑
+  （`MAX_EVICTED_SUBMISSIONS`），同一 `submission_id` 再提交仍返回 410，不重新执行。
 - 受控阶段的目录拼接、失败投影和运行态分别由 `src/stage_defs.py`、
   `src/ui/sc_stage_defs.py`、`src/api/stage_runtime.py` 统一，不在路由里另写。
 - 四阶段路由不互相导入，定位逻辑集中在 `src/api/stage_lookup.py`。
