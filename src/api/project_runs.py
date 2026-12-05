@@ -14,6 +14,7 @@ from src.analysis.review_facts import (
     pca_dimension_facts,
     qc_review_facts,
 )
+from src.api.review_checklist import build_checklist
 from src.api.routes_stages import summarize_stages
 from src.api.stage_history import history_entry
 from src.stage_defs import STAGE_LABELS
@@ -522,6 +523,7 @@ def run_detail(
     run: RunSnapshot,
     root: Path | None,
     blocked: str | None = None,
+    background: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """返回只读详情；所有写入路径都不在这里出现。"""
     qc_facts, pca_facts, cluster_facts, marker_facts = _facts(run, root)
@@ -582,6 +584,15 @@ def run_detail(
             "archived_at": session.get("archived_at"),
         },
         "run": run_summary(session, run),
+        "checklist": build_checklist(
+            run,
+            qc_facts,
+            pca_facts,
+            cluster_facts,
+            marker_facts,
+            _input_summary(run),
+            background,
+        ),
         "stages": stage_rows,
         "blocked": [blocked] if blocked else [],
         "readonly": True,

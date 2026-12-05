@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   markers: null as MarkerState | null,
   calls: [] as string[],
   candidateClusters: [] as (string | null | undefined)[],
+  candidateCalls: [] as string[],
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -16,6 +17,78 @@ vi.mock('@/lib/api', () => ({
     return { ...state.umap!, attempt_id: attempt }
   }),
   fetchMarkers: vi.fn(async () => state.markers),
+  fetchClusterCandidates: vi.fn(async (_p: string, _s: string, _r: string, attempt: string) => {
+    state.candidateCalls.push(attempt)
+    return {
+      run_id: 'run-1',
+      revision: 3,
+      attempt_id: attempt,
+      marker_attempt_id: 'm1',
+      cluster_id: '0',
+      status: 'completed',
+      blocked: [],
+      review: { review_id: 'r1', decision: 'accepted', reason: 'x', created_at: '' },
+      markers: [{ symbol: 'A', avg_log2FC: 1 }],
+      candidates: [
+        {
+          cell_type: 'T cell',
+          ontology: ['CL:0000084'],
+          matched_markers: ['A'],
+          tissues: ['blood'],
+          pmids: ['1'],
+          applicable: 'yes',
+          evidence: [
+            {
+              evidence_id: 'E1',
+              title: 'T cell markers',
+              year: 2020,
+              url: null,
+              source_id: 's1',
+              evidence_key: 'k1',
+              relation: 'support',
+            },
+          ],
+        },
+      ],
+      notes: ['文献检索未启用；候选只有本地标志物条目'],
+      evidence_version: 'v1',
+      unknown: false,
+    }
+  }),
+  fetchClusterAnnotations: vi.fn(async () => ({
+    run_id: 'run-1',
+    cluster_attempt_id: 'a1',
+    annotations: [
+      {
+        annotation_id: 'n1',
+        cluster_id: '0',
+        kind: 'label',
+        label: 'T cell',
+        reason: '标志物与组织相符',
+        created_at: '2026-01-01T00:00:00',
+        marker_attempt_id: 'm1',
+        marker_review_id: 'r1',
+        evidence_version: 'v1',
+        current: false,
+        invalidated_reason: '人工复核已被更新',
+      },
+    ],
+  })),
+  recordClusterAnnotation: vi.fn(async () => ({
+    annotation: {
+      annotation_id: 'n2',
+      cluster_id: '0',
+      kind: 'label',
+      label: 'T cell',
+      reason: '标志物与组织相符',
+      created_at: '2026-01-02T00:00:00',
+      marker_attempt_id: 'm1',
+      marker_review_id: 'r1',
+      evidence_version: 'v1',
+      current: true,
+      invalidated_reason: null,
+    },
+  })),
   fetchMarkerCandidates: vi.fn(async (_source: unknown, attempt: string, offset: number, cluster?: string | null) => {
     state.candidateClusters.push(cluster)
     return {
@@ -214,6 +287,50 @@ describe('ClusterExplorer', () => {
     expect(screen.getByText(/聚类执行：完成/)).toHaveTextContent('历史失效（来源已变化）')
     expect(screen.getByText(/marker执行：完成/)).toHaveTextContent('拒绝（当前）')
     expect(screen.queryByText('待审')).not.toBeInTheDocument()
+  })
+
+  it('当前接受复核后才显示单簇候选，并区分组织适用性', async () => {
+    state.umap = umap
+    state.markers = {
+      ...markers,
+      attempts: [{ ...markers.attempts[0], review: { ...markers.attempts[0].review!, decision: 'accepted' } }],
+    }
+    state.calls = []
+    state.candidateCalls = []
+    plot.handlers = []
+    renderExplorer()
+
+    expect(screen.queryByText('候选细胞类型（探索性）')).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /簇 0/ }))
+
+    expect(await screen.findByText('候选细胞类型（探索性）')).toBeInTheDocument()
+    expect(screen.getByText('T cell')).toBeInTheDocument()
+    expect(screen.getByText('组织匹配')).toBeInTheDocument()
+    expect(screen.getByText('匹配 marker：A')).toBeInTheDocument()
+    expect(screen.getByText(/E1 · 支持依据/)).toBeInTheDocument()
+    expect(state.candidateCalls).toEqual(['a2'])
+  })
+
+  it('可记录暂定选择，并显示当前与历史记录', async () => {
+    state.umap = umap
+    state.markers = {
+      ...markers,
+      attempts: [{ ...markers.attempts[0], review: { ...markers.attempts[0].review!, decision: 'accepted' } }],
+    }
+    state.calls = []
+    state.candidateCalls = []
+    plot.handlers = []
+    renderExplorer()
+
+    fireEvent.click(await screen.findByRole('button', { name: /簇 0/ }))
+    expect(await screen.findByText('记录判断')).toBeInTheDocument()
+    expect(screen.getByText(/历史 · 暂定选择：T cell/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('暂定标签'), { target: { value: 'T cell' } })
+    fireEvent.change(screen.getByLabelText('判断理由'), { target: { value: '标志物与组织相符' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存记录' }))
+
+    expect(await screen.findByText('记录已保存。')).toBeInTheDocument()
   })
 })
 

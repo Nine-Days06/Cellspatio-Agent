@@ -23,7 +23,7 @@
 | `web/src/components/RunArtifactViewer.tsx` | 经校验产物按需打开：图片/文本预览、缺失禁用、错误提示不自动修复；运行页与对比页共用 |
 | `web/src/lib/stageLabels.ts` | 阶段状态中文文案与执行状态标签的唯一来源；阶段脊柱、运行页、对比页共用 |
 | `web/src/lib/runComparison.ts` | 对比纯逻辑：输入身份判定、按工具版本标注可比/不可比、缺失值不填零；`runComparison.test.ts` 覆盖 |
-| `web/src/components/ClusterExplorer.tsx` | 运行详情内的只读聚类探索：按已完成尝试渲染交互式 UMAP（点选/簇列表选中同一簇）、该簇 marker 候选与执行/复核两行事实；切换尝试清空选择并丢弃旧响应，失败时只提供已校验静态诊断图 |
+| `web/src/components/ClusterExplorer.tsx` | 运行详情内的只读聚类探索：按已完成尝试渲染交互式 UMAP（点选/簇列表选中同一簇）、该簇 marker 候选与执行/复核两行事实；仅当前接受复核可生成候选并记录暂定选择/未知，保存绑定候选证据版本，历史记录与失效原因同屏；切换尝试清空选择并丢弃旧响应，失败时只提供已校验静态诊断图 |
 | `web/src/components/MarkerReview.tsx` | marker 复核与候选表；`MarkerTable` 支持 `clusterId` 只读过滤，绑定 run + 聚类尝试 + marker 尝试 |
 | `web/src/components/AppChrome.tsx` | 共享外壳：`AppShell`（标题栏 + 导航 + 内容槽 + 可选页脚）/ `AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail`（窄屏底部横栏、`md+` 左侧竖栏）/ `StatusBar` / `AppFooter`；工作台栏的项目按钮切换项目栏显隐 |
 | `web/src/lib/routeState.ts` | 会话级路由状态：内存版滚动位置与局部 UI 状态（`useRouteState`/`useRememberScroll`），整页刷新即清空 |

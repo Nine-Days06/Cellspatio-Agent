@@ -1,8 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchMarkers, fetchProjectRunArtifact, fetchProjectRunUmap } from '@/lib/api'
+import {
+  fetchClusterCandidates,
+  fetchClusterAnnotations,
+  fetchMarkers,
+  fetchProjectRunArtifact,
+  fetchProjectRunUmap,
+  recordClusterAnnotation,
+} from '@/lib/api'
 import { MarkerTable } from '@/components/MarkerReview'
 import type { MarkerSource } from '@/components/MarkerReview'
-import type { MarkerState, ProjectRunUmap, RunAttempt } from '@/lib/types'
+import type {
+  ClusterAnnotation,
+  ClusterCandidates,
+  MarkerState,
+  ProjectRunUmap,
+  RunAttempt,
+} from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { stageActivity } from '@/lib/stageActivity'
 
@@ -241,13 +254,307 @@ function ReviewRow({ label, status, decision, reason }: { label: string; status:
   )
 }
 
+const APPLICABLE_LABEL: Record<string, string> = {
+  yes: '组织匹配',
+  no: '组织不匹配',
+  unknown: '组织未知',
+}
+
+const RELATION_LABEL: Record<string, string> = {
+  support: '支持依据',
+  conflict: '冲突依据',
+  unknown: '依据不明',
+}
+
+type CandidateState =
+  | { phase: 'loading' }
+  | { phase: 'error'; message: string }
+  | { phase: 'ready'; data: ClusterCandidates }
+
+/** 候选随簇与尝试身份读取；切换时丢弃旧响应。 */
+function useCandidates(
+  projectId: string,
+  source: MarkerSource,
+  markerAttemptId: string,
+  clusterId: string,
+): CandidateState {
+  const identity = `${source.clusterAttemptId}:${markerAttemptId}:${clusterId}`
+  const [state, setState] = useState<{ identity: string; value: CandidateState }>({
+    identity: '',
+    value: { phase: 'loading' },
+  })
+  useEffect(() => {
+    let ignore = false
+    setState({ identity, value: { phase: 'loading' } })
+    fetchClusterCandidates(
+      projectId,
+      source.sessionId,
+      source.runId,
+      source.clusterAttemptId,
+      markerAttemptId,
+      clusterId,
+    )
+      .then((next) => {
+        if (!ignore) setState({ identity, value: { phase: 'ready', data: next } })
+      })
+      .catch((err: Error) => {
+        if (!ignore) setState({ identity, value: { phase: 'error', message: err.message } })
+      })
+    return () => {
+      ignore = true
+    }
+  }, [identity, projectId, source.sessionId, source.runId, source.clusterAttemptId, markerAttemptId, clusterId])
+  return state.identity === identity ? state.value : { phase: 'loading' }
+}
+
+/** 单簇候选只读展示；没有候选时明确写未知，不替代人工结论。 */
+function CandidatePanel({ data }: { data: ClusterCandidates }) {
+  return (
+    <div className="space-y-1 rounded border border-border p-2">
+      <p className="text-xs font-medium">候选细胞类型（探索性）</p>
+      <p className="text-[11px] text-muted-foreground">
+        只由本地结构化标志物条目按重合生成；不是细胞类型结论，需人工判断。
+      </p>
+      {data.blocked.map((reason) => (
+        <p key={reason} className="text-xs text-[color:var(--review)]">
+          {reason}
+        </p>
+      ))}
+      {data.candidates.map((candidate) => (
+        <div key={candidate.cell_type} className="space-y-0.5 border-t border-border/60 pt-1 text-xs">
+          <p className="font-medium">
+            {candidate.cell_type}
+            <span className="ml-2 text-[11px] text-muted-foreground">
+              {APPLICABLE_LABEL[candidate.applicable] ?? candidate.applicable}
+            </span>
+          </p>
+          <p className="text-muted-foreground">匹配 marker：{candidate.matched_markers.join('、')}</p>
+          {candidate.tissues.length > 0 ? (
+            <p className="text-muted-foreground">条目组织：{candidate.tissues.slice(0, 5).join('、')}</p>
+          ) : null}
+          {candidate.evidence.length > 0 ? (
+            <ul className="space-y-0.5">
+              {candidate.evidence.map((item, index) => (
+                <li key={item.evidence_key || index} className="text-[11px] text-muted-foreground">
+                  {item.evidence_id ?? 'E?'} · {RELATION_LABEL[item.relation] ?? item.relation} ·{' '}
+                  {item.url ? (
+                    <a className="underline" href={item.url} target="_blank" rel="noreferrer">
+                      {item.title || item.url}
+                    </a>
+                  ) : (
+                    item.title || '未记录标题'
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">没有可定位的文献依据；依据未知。</p>
+          )}
+        </div>
+      ))}
+      {data.unknown || data.candidates.length === 0 ? (
+        <p className="text-xs text-muted-foreground">没有由本地标志物条目支持的候选；结果未知。</p>
+      ) : null}
+      {data.notes.map((note) => (
+        <p key={note} className="text-[11px] text-muted-foreground">
+          {note}
+        </p>
+      ))}
+    </div>
+  )
+}
+
+const ANNOTATION_KIND_LABEL: Record<string, string> = {
+  label: '暂定选择',
+  unknown: '未知',
+}
+
+/** 记录暂定选择或未知；保存前不改变任何既有事实。 */
+function AnnotationPanel({
+  projectId,
+  source,
+  markerAttemptId,
+  markerReviewId,
+  clusterId,
+  candidates,
+}: {
+  projectId: string
+  source: MarkerSource
+  markerAttemptId: string
+  markerReviewId: string
+  clusterId: string
+  candidates: ClusterCandidates
+}) {
+  const identity = `${source.clusterAttemptId}:${markerAttemptId}:${clusterId}:${candidates.evidence_version}`
+  const [history, setHistory] = useState<{ identity: string; items: ClusterAnnotation[] } | null>(
+    null,
+  )
+  const [kind, setKind] = useState<'label' | 'unknown'>('label')
+  const [label, setLabel] = useState('')
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState('')
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    let ignore = false
+    setHistory(null)
+    fetchClusterAnnotations(projectId, source.sessionId, source.runId, source.clusterAttemptId, clusterId)
+      .then((next) => {
+        if (!ignore) setHistory({ identity, items: next.annotations })
+      })
+      .catch((err: Error) => {
+        if (!ignore) setError(err.message)
+      })
+    return () => {
+      ignore = true
+    }
+  }, [identity, projectId, source.sessionId, source.runId, source.clusterAttemptId, clusterId])
+
+  const submit = () => {
+    setError('')
+    setSaved('')
+    setSaving(true)
+    recordClusterAnnotation(projectId, source.sessionId, source.runId, source.clusterAttemptId, {
+      cluster_attempt_id: source.clusterAttemptId,
+      marker_attempt_id: markerAttemptId,
+      marker_review_id: markerReviewId,
+      cluster_id: clusterId,
+      kind,
+      label: kind === 'unknown' ? '' : label,
+      reason,
+      evidence_version: candidates.evidence_version,
+      revision: candidates.revision,
+    })
+      .then((next) => {
+        setSaved(next.annotation.annotation_id)
+        setReason('')
+        setLabel('')
+        return fetchClusterAnnotations(
+          projectId,
+          source.sessionId,
+          source.runId,
+          source.clusterAttemptId,
+          clusterId,
+        )
+      })
+      .then((next) => setHistory({ identity, items: next.annotations }))
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setSaving(false))
+  }
+
+  return (
+    <div className="space-y-1 rounded border border-border p-2">
+      <p className="text-xs font-medium">记录判断</p>
+      <p className="text-[11px] text-muted-foreground">
+        记录绑定当前聚类尝试、marker 尝试、复核与候选证据版本；来源变化后只能作为历史查看。
+      </p>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <select
+          aria-label="记录类型"
+          value={kind}
+          onChange={(event) => setKind(event.target.value as 'label' | 'unknown')}
+          className="h-7 rounded border border-border bg-background px-1 text-xs"
+        >
+          <option value="label">暂定选择</option>
+          <option value="unknown">未知</option>
+        </select>
+        {kind === 'label' ? (
+          <input
+            aria-label="暂定标签"
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+            placeholder="暂定细胞类型"
+            maxLength={200}
+            className="h-7 w-40 rounded border border-border bg-background px-2 text-xs"
+          />
+        ) : null}
+        <input
+          aria-label="判断理由"
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          placeholder="必填理由"
+          maxLength={2000}
+          className="h-7 flex-1 rounded border border-border bg-background px-2 text-xs"
+        />
+        <button
+          type="button"
+          disabled={saving || !reason.trim() || (kind === 'label' && !label.trim())}
+          onClick={submit}
+          className="rounded border border-border px-2 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
+        >
+          {saving ? '保存中…' : '保存记录'}
+        </button>
+      </div>
+      {error ? (
+        <p role="alert" className="text-xs text-[color:var(--review)]">
+          {error}
+        </p>
+      ) : null}
+      {saved ? <p className="text-xs text-muted-foreground">记录已保存。</p> : null}
+      {history?.identity === identity && history.items.length > 0 ? (
+        <ul className="space-y-1">
+          {history.items.map((item) => (
+            <li key={item.annotation_id} className="text-[11px] text-muted-foreground">
+              {item.current ? '当前' : '历史'} · {ANNOTATION_KIND_LABEL[item.kind]}：
+              {item.label} · {item.reason}
+              {item.invalidated_reason ? `（${item.invalidated_reason}）` : ''}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
+/** 只有当前接受复核才挂载；候选与记录共用同一份身份。 */
+function AcceptedCandidate({
+  projectId,
+  source,
+  markerAttemptId,
+  clusterId,
+}: {
+  projectId: string
+  source: MarkerSource
+  markerAttemptId: string
+  clusterId: string
+}) {
+  const state = useCandidates(projectId, source, markerAttemptId, clusterId)
+  if (state.phase === 'loading') return <p className="text-xs text-muted-foreground">读取候选…</p>
+  if (state.phase === 'error') {
+    return (
+      <p role="alert" className="text-xs text-[color:var(--review)]">
+        {state.message}
+      </p>
+    )
+  }
+  return (
+    <>
+      <CandidatePanel data={state.data} />
+      {state.data.review &&
+      state.data.blocked.length === 0 &&
+      state.data.evidence_version !== '' ? (
+        <AnnotationPanel
+          projectId={projectId}
+          source={source}
+          markerAttemptId={markerAttemptId}
+          markerReviewId={state.data.review.review_id}
+          clusterId={clusterId}
+          candidates={state.data}
+        />
+      ) : null}
+    </>
+  )
+}
+
 function MarkerPanel({
   source,
+  projectId,
   clusterId,
   clusterAttempt,
   running,
 }: {
   source: MarkerSource
+  projectId: string
   clusterId: string
   clusterAttempt: RunAttempt
   running: boolean
@@ -344,12 +651,23 @@ function MarkerPanel({
                 <p className="text-xs text-[color:var(--review)]">尝试已失效：{selected.invalidated_reason}</p>
               ) : null}
               {selected.status === 'completed' && !selected.invalidated_reason ? (
-                <MarkerTable
-                  key={`${selected.attempt_id}:${clusterId}`}
-                  source={source}
-                  attemptId={selected.attempt_id}
-                  clusterId={clusterId}
-                />
+                <>
+                  <MarkerTable
+                    key={`${selected.attempt_id}:${clusterId}`}
+                    source={source}
+                    attemptId={selected.attempt_id}
+                    clusterId={clusterId}
+                  />
+                  {markerDecision === 'accepted' ? (
+                    <AcceptedCandidate
+                      key={`${selected.attempt_id}:${clusterId}`}
+                      projectId={projectId}
+                      source={source}
+                      markerAttemptId={selected.attempt_id}
+                      clusterId={clusterId}
+                    />
+                  ) : null}
+                </>
               ) : selected.invalidated_reason ? (
                 <p className="text-xs text-muted-foreground">
                   该 marker 尝试已失效，不读取候选；系统不会自动修复或重跑。
@@ -516,6 +834,7 @@ export function ClusterExplorer({
               {selected && source && attempt ? (
                 <MarkerPanel
                   source={source}
+                  projectId={projectId}
                   clusterId={selected}
                   clusterAttempt={attempt}
                   running={running}

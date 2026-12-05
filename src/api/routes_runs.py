@@ -2,30 +2,45 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import logging
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 
+from src.analysis.review_facts import marker_review_facts
 from src.analysis.sc_cluster import checked_completed_cluster
 from src.analysis.sc_pca import DIMENSION_RECORD_VERSION
+from src.api.cluster_annotations import annotate, history
+from src.api.cluster_candidates import candidate_bundle, marker_rows, payload, top_markers
 from src.api.deps import StoreDep
 from src.api.errors import EVIDENCE_ERRORS
 from src.api.project_runs import SAFE_ARTIFACTS, read_artifact, run_detail, run_summary
 from src.api.stage_lookup import (
-    require_cluster,
-    require_parent,
-    require_pca,
-    require_stage,
+    require_cluster_chain,
+    require_marker,
     run_qc_root,
 )
-from src.api.verified_artifact import read_verified_artifact
-from src.stage_defs import CLUSTER, PCA
+from src.api.verified_artifact import verified_rows
 from src.ui.run_snapshot import RunSnapshot
+
+
+class AnnotationRequest(BaseModel):
+    """暂定选择或未知；理由必填，候选证据版本用于拒绝过期写入。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    cluster_attempt_id: str = Field(min_length=1, max_length=64)
+    marker_attempt_id: str = Field(min_length=1, max_length=64)
+    marker_review_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    cluster_id: str = Field(min_length=1, max_length=32)
+    kind: Literal["label", "unknown"]
+    label: str = Field(default="", max_length=200)
+    reason: str = Field(min_length=1, max_length=2000)
+    evidence_version: str = Field(pattern=r"^[0-9a-f]{64}$")
+    revision: int = Field(strict=True, ge=0, le=2**63 - 1)
+
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["project-runs"])
 logger = logging.getLogger(__name__)
@@ -92,7 +107,8 @@ def get_run(
     project = _project(store, project_id)
     session, run = _run(store, project_id, session_id, run_id)
     root, blocked = _root(request, run)
-    return run_detail(project, session, run, root, blocked=blocked)
+    background = store.get_project_background(project_id)
+    return run_detail(project, session, run, root, blocked=blocked, background=background)
 
 
 @router.get("/runs/{session_id}/{run_id}/artifacts/{stage}/{attempt_id}/{name}")
@@ -129,12 +145,6 @@ def get_artifact(
     )
 
 
-def _verified_rows(attempt: dict[str, Any], name: str) -> list[dict[str, str]]:
-    """登记身份核对通过后才解析 CSV；不落盘、不回传逐细胞标识。"""
-    artifact = read_verified_artifact(attempt=attempt, name=name, identity_error=f"{name} 身份变化")
-    return list(csv.DictReader(io.StringIO(artifact.data.decode("utf-8-sig"))))
-
-
 @router.get("/runs/{session_id}/{run_id}/clusters/{attempt_id}/umap")
 def get_run_umap(
     project_id: str,
@@ -152,12 +162,9 @@ def get_run_umap(
     except sqlite3.Error as exc:
         logger.error("run umap read failed: %s", type(exc).__name__)
         raise HTTPException(409, "聚类状态读取失败，请检查本地数据库") from exc
-    attempt = require_stage(run, CLUSTER.name, attempt_id, "聚类关联不存在")
-    pca_attempt_id = attempt["pca_attempt_id"]
-    pca = require_stage(run, PCA.name, pca_attempt_id, "PCA 关联不存在")
-    filter_attempt_id = require_parent(run, pca["filter_attempt_id"])["attempt_id"]
-    require_pca(run, filter_attempt_id, pca_attempt_id)
-    attempt = require_cluster(run, pca_attempt_id, attempt_id)
+    attempt, pca = require_cluster_chain(run, attempt_id)
+    pca_attempt_id = pca["attempt_id"]
+    filter_attempt_id = pca["filter_attempt_id"]
     root, blocked = _root(request, run)
     points: list[dict[str, Any]] | None = None
     sizes: list[dict[str, Any]] | None = None
@@ -175,8 +182,8 @@ def get_run_umap(
                 409, "聚类来源、协议或本地产物已变化，坐标不能用于复核（绑定已失效）"
             ) from exc
         try:
-            coords = _verified_rows(attempt, "umap_embeddings.csv")
-            labels = _verified_rows(attempt, "clusters.csv")
+            coords = verified_rows(attempt, "umap_embeddings.csv")
+            labels = verified_rows(attempt, "clusters.csv")
         except EVIDENCE_ERRORS as exc:
             raise HTTPException(
                 409, "UMAP 坐标或聚类标签与登记身份不符，不能用于复核（成员或产物不一致）"
@@ -218,3 +225,182 @@ def get_run_umap(
         "points": points,
         "cluster_sizes": sizes,
     }
+
+
+@router.get("/runs/{session_id}/{run_id}/clusters/{attempt_id}/candidates")
+def get_cluster_candidates(
+    project_id: str,
+    session_id: str,
+    run_id: str,
+    attempt_id: str,
+    request: Request,
+    response: Response,
+    store: StoreDep,
+    marker_attempt_id: str = Query(..., max_length=64),
+    cluster_id: str = Query(..., max_length=32),
+) -> dict[str, Any]:
+    """单簇候选：只用本地结构化标志物条目与只读文献检索，不触发任何阶段。"""
+    try:
+        _project(store, project_id)
+        _, run = _run(store, project_id, session_id, run_id)
+    except sqlite3.Error as exc:
+        logger.error("cluster candidates read failed: %s", type(exc).__name__)
+        raise HTTPException(409, "聚类状态读取失败，请检查本地数据库") from exc
+    attempt, _ = require_cluster_chain(run, attempt_id)
+    marker = require_marker(run, attempt_id, marker_attempt_id)
+    response.headers["Cache-Control"] = "no-store"
+
+    def blocked(reason: str) -> dict[str, Any]:
+        return payload(
+            run,
+            attempt,
+            marker,
+            cluster_id,
+            blocked=[reason],
+            review=None,
+            markers=[],
+            candidates=[],
+            notes=[],
+            evidence_version="",
+            unknown=True,
+        )
+
+    if attempt["status"] != "completed":
+        return blocked("聚类尝试未完成；不能生成候选")
+    if marker["status"] != "completed":
+        return blocked("marker 尝试未完成；不能生成候选")
+    root, root_error = _root(request, run)
+    if root is None:
+        raise HTTPException(409, root_error or "QC 目录不可读取")
+    try:
+        checked_completed_cluster(run, attempt, root, DIMENSION_RECORD_VERSION)
+    except EVIDENCE_ERRORS as exc:
+        raise HTTPException(409, "聚类来源或本地产物已变化，不能生成候选（绑定已失效）") from exc
+    facts = marker_review_facts(run, marker, root)
+    if facts.blocked:
+        return blocked("有阶段正在运行；候选暂不可用，请等待完成")
+    if facts.current is None:
+        return blocked(facts.review_invalidated_reason or "该 marker 尝试没有当前有效的人工复核")
+    if facts.current.get("decision") != "accepted":
+        return blocked("当前 marker 复核为拒绝；不能据此生成细胞类型候选")
+
+    background = store.get_project_background(project_id) or {}
+    tissue = str(background.get("tissue") or "").strip()
+    if not tissue:
+        return blocked("研究背景缺少组织；无法判断标志物条目的适用性，请先在项目设置中补充")
+    try:
+        markers = top_markers(marker, cluster_id)
+    except EVIDENCE_ERRORS as exc:
+        raise HTTPException(409, "marker 产物与登记身份不符，不能生成候选") from exc
+    if not markers:
+        return payload(
+            run,
+            attempt,
+            marker,
+            cluster_id,
+            blocked=[],
+            review={
+                "review_id": facts.current.get("review_id"),
+                "decision": facts.current.get("decision"),
+                "reason": facts.current.get("reason"),
+                "created_at": facts.current.get("created_at"),
+            },
+            markers=[],
+            candidates=[],
+            notes=["该簇没有可用的 marker 记录；候选未知"],
+            evidence_version="",
+            unknown=True,
+        )
+
+    bundle = candidate_bundle(
+        marker_rows(),
+        [item["symbol"] for item in markers],
+        tissue,
+        getattr(request.app.state, "knowledge_backend", None),
+    )
+    return payload(
+        run,
+        attempt,
+        marker,
+        cluster_id,
+        blocked=[],
+        review={
+            "review_id": facts.current.get("review_id"),
+            "decision": facts.current.get("decision"),
+            "reason": facts.current.get("reason"),
+            "created_at": facts.current.get("created_at"),
+        },
+        markers=markers,
+        candidates=bundle["candidates"],
+        notes=bundle["notes"],
+        evidence_version=bundle["evidence_version"],
+        unknown=bundle["unknown"],
+    )
+
+
+@router.get("/runs/{session_id}/{run_id}/clusters/{attempt_id}/annotations")
+def get_annotations(
+    project_id: str,
+    session_id: str,
+    run_id: str,
+    attempt_id: str,
+    request: Request,
+    store: StoreDep,
+    cluster_id: str | None = Query(None, max_length=32),
+) -> dict[str, Any]:
+    """该聚类尝试（可限定簇）的全部暂定记录；只有来源一致才标当前。"""
+    _project(store, project_id)
+    _, run = _run(store, project_id, session_id, run_id)
+    require_cluster_chain(run, attempt_id)
+    root, _ = _root(request, run)
+    if root is None:
+        raise HTTPException(409, "QC 目录不可读取，无法核对记录来源")
+    return {
+        "run_id": run["run_id"],
+        "cluster_attempt_id": attempt_id,
+        "annotations": history(
+            store,
+            run,
+            project_id,
+            cluster_attempt_id=attempt_id,
+            cluster_id=cluster_id,
+            root=root,
+        ),
+    }
+
+
+@router.post("/runs/{session_id}/{run_id}/clusters/{attempt_id}/annotations")
+def post_annotation(
+    project_id: str,
+    session_id: str,
+    run_id: str,
+    attempt_id: str,
+    body: AnnotationRequest,
+    request: Request,
+    store: StoreDep,
+) -> dict[str, Any]:
+    """写入前重验当前复核与候选证据；不改产物、复核或阶段状态。"""
+    _project(store, project_id)
+    _, run = _run(store, project_id, session_id, run_id)
+    if body.cluster_attempt_id != attempt_id:
+        raise HTTPException(409, "聚类尝试与请求路径不一致")
+    require_cluster_chain(run, attempt_id)
+    root, _ = _root(request, run)
+    if root is None:
+        raise HTTPException(409, "QC 目录不可读取，无法核对记录来源")
+    saved = annotate(
+        store,
+        run,
+        project_id,
+        cluster_attempt_id=attempt_id,
+        marker_attempt_id=body.marker_attempt_id,
+        marker_review_id=body.marker_review_id,
+        cluster_id=body.cluster_id,
+        kind=body.kind,
+        label=body.label,
+        reason=body.reason,
+        evidence_version=body.evidence_version,
+        revision=body.revision,
+        root=root,
+    )
+    return {"annotation": saved}

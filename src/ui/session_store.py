@@ -28,7 +28,7 @@ from src.ui.store_errors import StoreError
 logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = Path(".cellspatio") / "sessions.db"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 6
 LEGACY_WORKSPACE_ID = "legacy"
 
 DEFAULT_SESSION_TITLE = "新会话"
@@ -256,6 +256,25 @@ CREATE TABLE IF NOT EXISTS sc_marker_reviews (
 );
 """
 
+_ANNOTATIONS_DDL = """
+CREATE TABLE IF NOT EXISTS sc_cluster_annotations (
+    annotation_id TEXT PRIMARY KEY,
+    cluster_attempt_id TEXT NOT NULL REFERENCES sc_cluster_attempts(attempt_id) ON DELETE CASCADE,
+    marker_attempt_id TEXT NOT NULL REFERENCES sc_marker_attempts(attempt_id) ON DELETE CASCADE,
+    marker_review_id TEXT NOT NULL REFERENCES sc_marker_reviews(review_id) ON DELETE CASCADE,
+    cluster_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('label', 'unknown')),
+    label TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence_version TEXT NOT NULL,
+    record_version TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(cluster_attempt_id, marker_attempt_id, marker_review_id, cluster_id, kind, label, reason, evidence_version)
+);
+"""
+
+SCHEMA = SCHEMA + _ANNOTATIONS_DDL
+
 
 def _migrate_schema(conn: sqlite3.Connection) -> None:
     """旧库补列并建索引：CREATE TABLE IF NOT EXISTS 不会修改既有 sessions 表。"""
@@ -303,6 +322,13 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_access_tokens_workspace ON access_tokens(workspace_id)"
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at)")
+    annotations = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='sc_cluster_annotations'"
+    ).fetchone()
+    if annotations and "marker_review_id, cluster_id" not in annotations[0]:
+        # 未发布的 v5 表只有旧唯一键；重建以允许同一判断绑定新复核。
+        conn.execute("DROP TABLE sc_cluster_annotations")
+        conn.executescript(_ANNOTATIONS_DDL)
 
 
 def _decode_results(text: str | None) -> dict[str, Any] | None:

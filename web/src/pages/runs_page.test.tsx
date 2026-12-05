@@ -80,6 +80,22 @@ describe('RunsPage', () => {
           ],
         },
       ],
+      checklist: [
+        {
+          id: 'cluster',
+          label: '聚类复核',
+          status: 'invalidated',
+          detail: '人工复核已失效；仅作历史。',
+          sources: [{ stage: 'cluster', attempt_id: 'cluster-1' }],
+        },
+        {
+          id: 'background',
+          label: '研究背景',
+          status: 'missing',
+          detail: '资料不足：缺少物种、组织、实验设计。',
+          sources: [],
+        },
+      ],
       blocked: [],
       readonly: true,
     }
@@ -91,5 +107,9 @@ describe('RunsPage', () => {
     expect(screen.getByRole('button', { name: '按需打开' })).toBeDisabled()
     expect(screen.getByText('失败')).toBeInTheDocument()
     expect(screen.queryByText('待审')).not.toBeInTheDocument()
+    expect(screen.getByText('证据检查清单')).toBeInTheDocument()
+    expect(screen.getByText('已失效')).toBeInTheDocument()
+    expect(screen.getByText('资料不足：缺少物种、组织、实验设计。')).toBeInTheDocument()
+    expect(screen.getByText('来源：cluster/cluster-1')).toBeInTheDocument()
   })
 })

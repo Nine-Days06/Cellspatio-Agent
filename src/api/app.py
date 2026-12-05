@@ -98,6 +98,7 @@ def create_app(agent: Any) -> FastAPI:
     if desktop and app.state.model_catalog is not None:
         app.state.model_catalog.refresh_in_background()
     app.state.server_knowledge_backend = getattr(agent, "server_knowledge_backend", None)
+    app.state.knowledge_backend = getattr(agent, "knowledge_backend", None)
     app.state.login_limiter = LoginLimiter(window=15 * 60, max_attempts=5)
     app.state.store_factory = SessionStore
     recorder = getattr(getattr(agent, "workflow_manager", None), "workflow_recorder", None)

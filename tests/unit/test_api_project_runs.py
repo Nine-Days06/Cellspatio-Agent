@@ -113,6 +113,137 @@ def test_run_detail_marks_invalid_root_and_keeps_history(monkeypatch, tmp_path):
     assert client.get(f"/api/projects/missing/runs/{sid}/run-1", headers=_AUTH).status_code == 404
 
 
+def test_run_detail_checklist_reports_missing_and_recorded_facts(monkeypatch, tmp_path):
+    app, client = _client(monkeypatch, tmp_path)
+    store = app.state.store_factory()
+    pid = store.create_project("项目")
+    sid = store.create_session("会话", pid)
+    directory = _qc_dir(tmp_path, pid, "run-1")
+    store.register_qc_run(sid, "run-1", str(directory), _evidence(directory))
+
+    first = client.get(f"/api/projects/{pid}/runs/{sid}/run-1", headers=_AUTH).json()
+    items = {item["id"]: item for item in first["checklist"]}
+
+    assert list(items) == [
+        "input",
+        "qc",
+        "filter",
+        "dimensions",
+        "cluster",
+        "marker",
+        "background",
+    ]
+    assert items["input"]["status"] == "missing"
+    assert items["qc"]["status"] == "missing"
+    assert items["background"]["status"] == "missing"
+    assert "物种" in items["background"]["detail"]
+
+    store.save_project_background(
+        pid,
+        {
+            "species": "human",
+            "tissue": "blood",
+            "research_question": "问题",
+            "experimental_design": "case-control",
+            "method_preferences": "",
+        },
+    )
+
+    second = client.get(f"/api/projects/{pid}/runs/{sid}/run-1", headers=_AUTH).json()
+    recorded = {item["id"]: item for item in second["checklist"]}
+
+    assert recorded["background"]["status"] == "recorded"
+    assert recorded["qc"]["sources"] == [{"stage": "qc", "attempt_id": "qc"}]
+
+
+def test_checklist_marks_current_review_and_invalidated_history():
+    from src.analysis.review_facts import ReviewFacts
+    from src.api.review_checklist import build_checklist
+    from src.ui.run_snapshot import RunSnapshot
+
+    current = ReviewFacts(
+        result={},
+        latest={"status": "approved", "preview_id": "p1"},
+        current={"status": "approved", "preview_id": "p1"},
+        invalidated_reason=None,
+        review_invalidated_reason=None,
+        blocked=False,
+    )
+    stale = ReviewFacts(
+        result={},
+        latest={"review_id": "r1", "outcome": "accepted"},
+        current=None,
+        invalidated_reason=None,
+        review_invalidated_reason="来源或 revision 已变化；该事实仅作历史",
+        blocked=False,
+    )
+    run = RunSnapshot({"attempts": [{"attempt_id": "filter-1"}]})
+
+    items = {
+        item["id"]: item
+        for item in build_checklist(
+            run,
+            current,
+            {},
+            {"cluster-1": stale},
+            {},
+            {"files": [{"name": "a.h5ad"}], "cells": 2, "warnings": []},
+            {"species": "human", "tissue": "blood", "experimental_design": "case-control"},
+        )
+    }
+
+    assert items["input"]["status"] == "recorded"
+    assert items["qc"]["status"] == "recorded"
+    assert items["filter"]["status"] == "recorded"
+    assert items["cluster"]["status"] == "invalidated"
+    assert "仅作历史" in items["cluster"]["detail"]
+    assert items["marker"]["status"] == "missing"
+    assert items["background"]["status"] == "recorded"
+
+
+def test_checklist_shows_rejected_and_running_as_check_not_invalidated():
+    from src.analysis.review_facts import ReviewFacts
+    from src.api.review_checklist import build_checklist
+    from src.ui.run_snapshot import RunSnapshot
+
+    rejected = ReviewFacts(
+        result={},
+        latest={"status": "rejected", "preview_id": "p1"},
+        current={"status": "rejected", "preview_id": "p1"},
+        invalidated_reason=None,
+        review_invalidated_reason=None,
+        blocked=False,
+    )
+    running = ReviewFacts(
+        result={},
+        latest={"review_id": "r1", "outcome": "accepted"},
+        current=None,
+        invalidated_reason=None,
+        review_invalidated_reason="来源或 revision 已变化；该事实仅作历史",
+        blocked=True,
+    )
+    run = RunSnapshot({"attempts": [{"attempt_id": "filter-1"}]})
+
+    items = {
+        item["id"]: item
+        for item in build_checklist(
+            run,
+            rejected,
+            {},
+            {"cluster-1": running},
+            {},
+            {"files": [], "cells": None, "warnings": []},
+            None,
+        )
+    }
+
+    assert items["qc"]["status"] == "check"
+    assert items["filter"]["status"] == "check"
+    assert items["cluster"]["status"] == "check"
+    assert "运行" in items["cluster"]["detail"]
+    assert items["background"]["status"] == "missing"
+
+
 def test_artifact_requires_registered_identity(monkeypatch, tmp_path):
     app, client = _client(monkeypatch, tmp_path)
     store = app.state.store_factory()

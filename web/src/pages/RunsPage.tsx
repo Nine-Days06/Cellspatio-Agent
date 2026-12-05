@@ -13,6 +13,7 @@ import type {
   ProjectRunDetail,
   ProjectRunStage,
   ProjectRunSummary,
+  RunChecklistItem,
   RunAttempt,
   RunReviewRecord,
   StageStatus,
@@ -54,6 +55,50 @@ function ExecutionBadge({ stage }: { stage: ProjectRunStage }) {
     <span className={cn('rounded-full px-2 py-0.5 text-[11px]', STATUS_CLASS[tone])}>
       {executionStatusLabel(execution, stage.status)}
     </span>
+  )
+}
+
+const CHECKLIST_LABEL: Record<RunChecklistItem['status'], string> = {
+  recorded: '已记录',
+  missing: '缺失',
+  check: '待核对',
+  invalidated: '已失效',
+}
+
+const CHECKLIST_CLASS: Record<RunChecklistItem['status'], string> = {
+  recorded: 'bg-primary/10 text-primary',
+  missing: 'bg-muted text-muted-foreground',
+  check: 'bg-[color:var(--review)]/15 text-[color:var(--review)]',
+  invalidated: 'bg-destructive/10 text-destructive',
+}
+
+/** 只读证据清单：只陈述已记录事实，不给出科学结论。 */
+function EvidenceChecklist({ items }: { items: RunChecklistItem[] }) {
+  return (
+    <section className="space-y-2 rounded-md border border-border p-3">
+      <div className="space-y-1">
+        <h3 className="text-sm font-medium">证据检查清单</h3>
+        <p className="text-xs text-muted-foreground">
+          清单通过只表示所列证据可核查；细胞类型判断仍由人工记录。
+        </p>
+      </div>
+      <ul className="space-y-1.5">
+        {items.map((item) => (
+          <li key={item.id} className="flex flex-wrap items-baseline gap-2 text-xs">
+            <span className={cn('rounded-full px-2 py-0.5 text-[11px]', CHECKLIST_CLASS[item.status])}>
+              {CHECKLIST_LABEL[item.status]}
+            </span>
+            <span className="font-medium">{item.label}</span>
+            <span className="text-muted-foreground">{item.detail}</span>
+            {item.sources.length > 0 ? (
+              <span className="text-muted-foreground">
+                来源：{item.sources.map((source) => `${source.stage}/${source.attempt_id}`).join('、')}
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -264,6 +309,7 @@ function RunDetailPanel({
           <span>{detail.blocked.join('；')}</span>
         </div>
       ) : null}
+      <EvidenceChecklist items={detail.checklist} />
       <div>
         {detail.stages.map((stage) => (
           <StageSection

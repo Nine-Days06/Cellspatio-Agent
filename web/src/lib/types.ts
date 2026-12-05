@@ -167,9 +167,19 @@ export interface ProjectRunDetail {
   project: { id: string; label: string; archived_at: string | null }
   session: { id: string; title: string | null; archived_at: string | null }
   run: ProjectRunSummary
+  checklist: RunChecklistItem[]
   stages: ProjectRunStage[]
   blocked: string[]
   readonly: true
+}
+
+/** 运行详情只读检查项；通过只表示所列证据可核查。 */
+export interface RunChecklistItem {
+  id: string
+  label: string
+  status: 'recorded' | 'missing' | 'check' | 'invalidated'
+  detail: string
+  sources: { stage: string; attempt_id: string }[]
 }
 
 /** GET /api/projects/{id}/runs/{session}/{run}/clusters/{attempt}/umap：无逐细胞 barcode。 */
@@ -520,6 +530,66 @@ export interface MarkerPage {
   offset: number
   limit: number
   rows: MarkerCandidate[]
+}
+
+/** 单簇候选：探索性解释，不是细胞类型结论。 */
+export interface ClusterCandidate {
+  cell_type: string
+  ontology: string[]
+  matched_markers: string[]
+  tissues: string[]
+  pmids: string[]
+  applicable: 'yes' | 'no' | 'unknown'
+  evidence: {
+    evidence_id: string | null
+    title: string | null
+    year: string | number | null
+    url: string | null
+    source_id: string | null
+    evidence_key: string
+    relation: 'support' | 'conflict' | 'unknown'
+  }[]
+}
+
+export interface ClusterCandidates {
+  run_id: string
+  revision: number
+  attempt_id: string
+  marker_attempt_id: string
+  cluster_id: string
+  status: string
+  blocked: string[]
+  review: { review_id: string; decision: 'accepted' | 'rejected'; reason: string; created_at: string } | null
+  markers: { symbol: string; avg_log2FC: number }[]
+  candidates: ClusterCandidate[]
+  notes: string[]
+  evidence_version: string
+  unknown: boolean
+}
+
+/** 暂定细胞类型记录；current=false 时只能当历史看。 */
+export interface ClusterAnnotation {
+  annotation_id: string
+  cluster_id: string
+  kind: 'label' | 'unknown'
+  label: string
+  reason: string
+  created_at: string
+  marker_attempt_id: string
+  marker_review_id: string
+  evidence_version: string
+  current: boolean
+  invalidated_reason: string | null
+}
+
+export interface ClusterAnnotationList {
+  run_id: string
+  cluster_attempt_id: string
+  annotations: ClusterAnnotation[]
+}
+
+export interface ClusterAnnotationResponse {
+  annotation: ClusterAnnotation
 }
 
 export interface MarkerState {

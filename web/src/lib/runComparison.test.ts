@@ -73,6 +73,7 @@ function detail(overrides: {
         },
       ),
     ],
+    checklist: [],
     blocked: [],
     readonly: true,
   }

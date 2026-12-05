@@ -153,6 +153,7 @@ function detail(sha: string, extra: Partial<ProjectRunDetail> = {}): ProjectRunD
         ],
       },
     ],
+    checklist: [],
     blocked: [],
     readonly: true,
     ...extra,

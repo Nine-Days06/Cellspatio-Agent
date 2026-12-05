@@ -12,6 +12,9 @@ import type {
   PcaDimensionsState,
   ClusterState,
   ClusterAcceptanceState,
+  ClusterCandidates,
+  ClusterAnnotationList,
+  ClusterAnnotationResponse,
   MarkerState,
   MarkerPage,
   LocalInputResponse,
@@ -192,6 +195,54 @@ export function fetchProjectRunUmap(
   return requestJson(
     `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/clusters/${encodeURIComponent(attemptId)}/umap`,
   )
+}
+
+export function fetchClusterCandidates(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  clusterAttemptId: string,
+  markerAttemptId: string,
+  clusterId: string,
+): Promise<ClusterCandidates> {
+  const query = `marker_attempt_id=${encodeURIComponent(markerAttemptId)}&cluster_id=${encodeURIComponent(clusterId)}`
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/clusters/${encodeURIComponent(clusterAttemptId)}/candidates?${query}`,
+  )
+}
+
+const annotationsPath = (projectId: string, sessionId: string, runId: string, attemptId: string) =>
+  `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/clusters/${encodeURIComponent(attemptId)}/annotations`
+
+export function fetchClusterAnnotations(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  attemptId: string,
+  clusterId?: string,
+): Promise<ClusterAnnotationList> {
+  const query = clusterId ? `?cluster_id=${encodeURIComponent(clusterId)}` : ''
+  return requestJson(`${annotationsPath(projectId, sessionId, runId, attemptId)}${query}`)
+}
+
+export function recordClusterAnnotation(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  attemptId: string,
+  body: {
+    cluster_attempt_id: string
+    marker_attempt_id: string
+    marker_review_id: string
+    cluster_id: string
+    kind: 'label' | 'unknown'
+    label: string
+    reason: string
+    evidence_version: string
+    revision: number
+  },
+): Promise<ClusterAnnotationResponse> {
+  return requestJson(annotationsPath(projectId, sessionId, runId, attemptId), jsonInit('POST', body))
 }
 
 export function registerLocalInput(sessionId: string, path: string): Promise<LocalInputResponse> {
