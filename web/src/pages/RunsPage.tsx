@@ -1,30 +1,22 @@
-import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, FileImage, FileText, RefreshCw } from 'lucide-react'
+import { useMemo } from 'react'
+import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ClusterExplorer } from '@/components/ClusterExplorer'
-import { fetchProjectRunArtifact } from '@/lib/api'
+import { RunComparison } from '@/components/RunComparison'
+import { RunArtifactViewer, bytesText, timeText } from '@/components/RunArtifactViewer'
 import { navigate, useSearch } from '@/lib/navigation'
 import { useProjectRun, useProjectRuns, useProjects } from '@/lib/queries'
+import { STAGE_STATUS_LABEL, executionStatusLabel } from '@/lib/stageLabels'
+import { parseRunSide, runSideParam } from '@/lib/runComparison'
 import { cn } from '@/lib/utils'
 import type {
   ProjectRunDetail,
   ProjectRunStage,
   ProjectRunSummary,
-  RunArtifact,
   RunAttempt,
   RunReviewRecord,
   StageStatus,
 } from '@/lib/types'
-
-const STATUS_LABEL: Record<StageStatus, string> = {
-  unknown: '未知',
-  pending: '未开始',
-  blocked: '受阻',
-  running: '运行中',
-  review: '待审',
-  done: '完成',
-  failed: '失败',
-}
 
 const STATUS_CLASS: Record<StageStatus, string> = {
   unknown: 'bg-muted text-muted-foreground',
@@ -36,19 +28,6 @@ const STATUS_CLASS: Record<StageStatus, string> = {
   failed: 'bg-destructive/10 text-destructive',
 }
 
-function timeText(value: string | null): string {
-  if (!value) return '时间未记录'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
-}
-
-function bytesText(value: number | null): string {
-  if (value === null) return '大小未记录'
-  if (value < 1024) return `${value} B`
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-  return `${(value / 1024 / 1024).toFixed(1)} MB`
-}
-
 function jsonText(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? ''
 }
@@ -56,28 +35,26 @@ function jsonText(value: unknown): string {
 function StatusBadge({ status }: { status: StageStatus }) {
   return (
     <span className={cn('rounded-full px-2 py-0.5 text-[11px]', STATUS_CLASS[status])}>
-      {STATUS_LABEL[status]}
+      {STAGE_STATUS_LABEL[status]}
     </span>
   )
 }
 
 function ExecutionBadge({ stage }: { stage: ProjectRunStage }) {
-  switch (stage.execution_status) {
-    case 'interrupted':
-      return (
-        <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] text-destructive">
-          已中断
-        </span>
-      )
-    case 'running':
-    case 'failed':
-      return <StatusBadge status={stage.execution_status} />
-    case 'completed':
-    case 'succeeded':
-      return <StatusBadge status="done" />
-    default:
-      return <StatusBadge status={stage.status} />
-  }
+  const execution = stage.execution_status
+  const tone: StageStatus =
+    execution === 'interrupted' || execution === 'failed'
+      ? 'failed'
+      : execution === 'running'
+        ? 'running'
+        : execution === 'completed' || execution === 'succeeded'
+          ? 'done'
+          : stage.status
+  return (
+    <span className={cn('rounded-full px-2 py-0.5 text-[11px]', STATUS_CLASS[tone])}>
+      {executionStatusLabel(execution, stage.status)}
+    </span>
+  )
 }
 
 function ReviewLine({ review }: { review: RunReviewRecord }) {
@@ -134,105 +111,6 @@ function AttemptCard({ attempt }: { attempt: RunAttempt }) {
         <p className="text-muted-foreground">复核：无人工记录</p>
       )}
     </li>
-  )
-}
-
-function ArtifactViewer({
-  projectId,
-  sessionId,
-  runId,
-  stage,
-  attemptId,
-  artifact,
-}: {
-  projectId: string
-  sessionId: string
-  runId: string
-  stage: string
-  attemptId: string
-  artifact: RunArtifact
-}) {
-  const [preview, setPreview] = useState<{ url?: string; text?: string } | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-
-  useEffect(
-    () => () => {
-      if (preview?.url) URL.revokeObjectURL(preview.url)
-    },
-    [preview],
-  )
-
-  async function open() {
-    setLoading(true)
-    setError('')
-    try {
-      const response = await fetchProjectRunArtifact(
-        projectId,
-        sessionId,
-        runId,
-        stage,
-        attemptId,
-        artifact.name,
-      )
-      const blob = await response.blob()
-      setPreview(
-        artifact.kind === 'image'
-          ? { url: URL.createObjectURL(blob) }
-          : { text: await blob.text() },
-      )
-    } catch (err) {
-      setPreview(null)
-      setError(err instanceof Error ? err.message : '产物无法校验，不能用于复核')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <div className="text-xs">
-      <div className="flex flex-wrap items-center gap-2">
-        {artifact.kind === 'image' ? (
-          <FileImage className="size-3.5" aria-hidden="true" />
-        ) : (
-          <FileText className="size-3.5" aria-hidden="true" />
-        )}
-        <span className="font-mono">{artifact.name}</span>
-        <span className="text-muted-foreground">
-          {artifact.registered ? bytesText(artifact.bytes) : '未登记/缺失'}
-        </span>
-        <Button
-          size="xs"
-          variant="outline"
-          onClick={() => void open()}
-          disabled={loading || !artifact.registered}
-        >
-          {loading ? '校验中…' : '按需打开'}
-        </Button>
-      </div>
-      {error ? (
-        <p role="alert" className="mt-2 text-[color:var(--review)]">
-          {error}；该产物不能用于复核，系统不会自动修复或重生成。
-        </p>
-      ) : null}
-      {!artifact.registered ? (
-        <p className="mt-2 text-[color:var(--review)]">
-          未登记产物，不能用于复核；系统不会自动修复或重生成。
-        </p>
-      ) : null}
-      {preview?.url ? (
-        <img
-          src={preview.url}
-          alt={`${artifact.name} 经校验预览`}
-          className="mt-2 max-h-96 max-w-full rounded border border-border bg-white"
-        />
-      ) : null}
-      {preview?.text !== undefined ? (
-        <pre className="mt-2 max-h-72 overflow-auto rounded bg-muted/40 p-2 text-[11px]">
-          {preview.text}
-        </pre>
-      ) : null}
-    </div>
   )
 }
 
@@ -294,7 +172,7 @@ function StageSection({
           <p className="text-xs font-medium text-muted-foreground">经校验产物（只读）</p>
           <div className="space-y-2">
             {stage.artifacts.map((artifact) => (
-              <ArtifactViewer
+              <RunArtifactViewer
                 key={`${artifact.attempt_id ?? stage.id}-${artifact.name}`}
                 projectId={projectId}
                 sessionId={sessionId}
@@ -407,6 +285,9 @@ export function RunsPage() {
   const projectId = params.get('project')
   const sessionId = params.get('session')
   const runId = params.get('run')
+  const compare = params.get('compare') === '1'
+  const left = parseRunSide(params.get('left'))
+  const right = parseRunSide(params.get('right'))
   const projectsQuery = useProjects()
   const projects = projectsQuery.data?.projects ?? []
   const project = projects.find((item) => item.id === projectId) ?? null
@@ -425,6 +306,24 @@ export function RunsPage() {
         run: run.run_id,
       }).toString(),
     )
+  }
+  const toggleCompare = () => {
+    if (!projectId) return
+    const next = new URLSearchParams({ project: projectId })
+    if (!compare) {
+      next.set('compare', '1')
+      if (sessionId && runId) next.set('left', runSideParam({ sessionId, runId }))
+    }
+    navigate('/runs', next.toString())
+  }
+  const updateSide = (side: 'left' | 'right', value: { sessionId: string; runId: string }) => {
+    if (!projectId) return
+    const next = new URLSearchParams({ project: projectId, compare: '1' })
+    const nextLeft = side === 'left' ? value : left
+    const nextRight = side === 'right' ? value : right
+    if (nextLeft) next.set('left', runSideParam(nextLeft))
+    if (nextRight) next.set('right', runSideParam(nextRight))
+    navigate('/runs', next.toString())
   }
 
   return (
@@ -461,6 +360,11 @@ export function RunsPage() {
           >
             <RefreshCw className="size-3.5" aria-hidden="true" />
           </Button>
+          {projectId ? (
+            <Button size="sm" variant="outline" onClick={toggleCompare}>
+              {compare ? '退出对比' : '对比运行'}
+            </Button>
+          ) : null}
         </div>
       </header>
 
@@ -559,6 +463,14 @@ export function RunsPage() {
                   项目不存在或无权访问；请从左侧重新选择。
                 </p>
               </div>
+            ) : compare && projectId ? (
+              <RunComparison
+                projectId={projectId}
+                runs={runs}
+                left={left}
+                right={right}
+                onChange={updateSide}
+              />
             ) : sessionId && runId ? (
               <RunDetailPanel
                 key={`${projectId}/${sessionId}/${runId}`}

@@ -16,7 +16,11 @@
 | `web/src/components/ComposerModelPicker.tsx` | 桌面输入框工具区：跨供应商模型菜单（只列已连接且未禁用）与按模型档位的推理强度，复用 `ContextMenu` |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
 | `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话 |
-| `web/src/pages/RunsPage.tsx` | 项目运行只读页：`?project=&session=&run=` 定位运行，展示跨会话运行索引、阶段尝试、人工复核历史与经校验产物；不执行 R、不审批、不登记 |
+| `web/src/pages/RunsPage.tsx` | 项目运行只读页：`?project=&session=&run=` 定位运行，`?compare=1&left=&right=` 进入并排核对；展示跨会话运行索引、阶段尝试、人工复核历史与经校验产物；不执行 R、不审批、不登记 |
+| `web/src/components/RunComparison.tsx` | 并排核对两条运行：输入文件按 bytes+sha256 判定同源，仅在一致时并排参数/指标与静态诊断，执行与复核状态分两列；只读 |
+| `web/src/components/RunArtifactViewer.tsx` | 经校验产物按需打开：图片/文本预览、缺失禁用、错误提示不自动修复；运行页与对比页共用 |
+| `web/src/lib/stageLabels.ts` | 阶段状态中文文案与执行状态标签的唯一来源；阶段脊柱、运行页、对比页共用 |
+| `web/src/lib/runComparison.ts` | 对比纯逻辑：输入身份判定、按工具版本标注可比/不可比、缺失值不填零；`runComparison.test.ts` 覆盖 |
 | `web/src/components/ClusterExplorer.tsx` | 运行详情内的只读聚类探索：按已完成尝试渲染交互式 UMAP（点选/簇列表选中同一簇）、该簇 marker 候选与执行/复核两行事实；切换尝试清空选择并丢弃旧响应，失败时只提供已校验静态诊断图 |
 | `web/src/components/MarkerReview.tsx` | marker 复核与候选表；`MarkerTable` 支持 `clusterId` 只读过滤，绑定 run + 聚类尝试 + marker 尝试 |
 | `web/src/components/AppChrome.tsx` | 共享外壳：`AppShell`（标题栏 + 导航 + 内容槽 + 可选页脚）/ `AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail`（窄屏底部横栏、`md+` 左侧竖栏）/ `StatusBar` / `AppFooter`；工作台栏的项目按钮切换项目栏显隐 |

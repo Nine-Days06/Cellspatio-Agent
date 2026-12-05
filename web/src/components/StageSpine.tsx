@@ -1,17 +1,8 @@
 /** 阶段脊柱：只显示后端聚合状态，不在前端推断阶段。 */
 import { cn } from '@/lib/utils'
+import { STAGE_STATUS_LABEL } from '@/lib/stageLabels'
 import type { StageEntry, StageStatus } from '@/lib/types'
 import type { CSSProperties } from 'react'
-
-const STATUS_LABEL: Record<StageStatus, string> = {
-  unknown: '未知',
-  pending: '未开始',
-  blocked: '受阻',
-  running: '运行中',
-  review: '待审',
-  done: '完成',
-  failed: '失败',
-}
 
 const STATUS_COLOR: Record<StageStatus, string> = {
   unknown: 'bg-muted-foreground/35',
@@ -70,7 +61,7 @@ export function StageSpine({
               <button
                 type="button"
                 aria-current={active ? 'step' : undefined}
-                aria-label={`${stage.label}：${STATUS_LABEL[stage.status]}`}
+                aria-label={`${stage.label}：${STAGE_STATUS_LABEL[stage.status]}`}
                 onClick={() => onSelect(stage)}
                 className={cn(
                   'flex w-full items-center justify-center gap-1 rounded-[4px] px-1 py-2 text-left xl:items-start xl:justify-start xl:gap-2 xl:px-2',
@@ -96,7 +87,7 @@ export function StageSpine({
                     <span className="truncate text-[12px] text-foreground">{stage.label}</span>
                   </span>
                   <span className="mt-0.5 flex items-center gap-1 text-[10px]">
-                    {STATUS_LABEL[stage.status]}
+                    {STAGE_STATUS_LABEL[stage.status]}
                     {stage.updated_at && <span className="ml-1">{shortTime(stage.updated_at)}</span>}
                   </span>
                 </span>
