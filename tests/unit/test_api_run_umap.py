@@ -50,6 +50,7 @@ def test_umap_returns_points_without_barcodes(project_run):
     assert set(body["points"][0]) == {"x", "y", "cluster_id"}
     assert {row["cluster_id"] for row in body["cluster_sizes"]} == {"0", "1"}
     assert body["blocked"] == []
+    assert response.headers["Cache-Control"] == "no-store"
     assert "barcode" not in response.text.lower()
     assert "c1" not in {point["cluster_id"] for point in body["points"]}
     d.executor.execute_script.assert_called_once()

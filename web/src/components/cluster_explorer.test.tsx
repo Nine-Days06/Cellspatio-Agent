@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   umap: null as ProjectRunUmap | null,
   markers: null as MarkerState | null,
   calls: [] as string[],
+  candidateClusters: [] as (string | null | undefined)[],
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -15,6 +16,30 @@ vi.mock('@/lib/api', () => ({
     return { ...state.umap!, attempt_id: attempt }
   }),
   fetchMarkers: vi.fn(async () => state.markers),
+  fetchMarkerCandidates: vi.fn(async (_source: unknown, attempt: string, offset: number, cluster?: string | null) => {
+    state.candidateClusters.push(cluster)
+    return {
+      attempt_id: attempt,
+      binding_sha256: 'b',
+      scientific_status: 'unreviewed',
+      total: 1,
+      offset,
+      limit: 100,
+      rows: [
+        {
+          cluster_id: cluster ?? '0',
+          feature_key: 'A',
+          feature_id: 'A',
+          symbol: 'A',
+          p_val: 0.1,
+          avg_log2FC: 1,
+          'pct.1': 0.5,
+          'pct.2': 0.1,
+          p_val_adj: 0.2,
+        },
+      ],
+    }
+  }),
   fetchProjectRunArtifact: vi.fn(),
 }))
 
@@ -162,6 +187,7 @@ describe('ClusterExplorer', () => {
     state.umap = umap
     state.markers = markers
     state.calls = []
+    state.candidateClusters = []
     plot.handlers = []
     renderExplorer()
 
@@ -177,12 +203,14 @@ describe('ClusterExplorer', () => {
   it('聚类与 marker 执行状态、复核状态分两行，历史失效不冒充当前', async () => {
     state.umap = umap
     state.markers = markers
+    state.candidateClusters = []
     plot.handlers = []
     renderExplorer()
 
     fireEvent.click(await screen.findByRole('button', { name: /簇 0/ }))
 
     await waitFor(() => expect(screen.getByText(/聚类执行：完成/)).toBeInTheDocument())
+    await waitFor(() => expect(state.candidateClusters).toContain('0'))
     expect(screen.getByText(/聚类执行：完成/)).toHaveTextContent('历史失效（来源已变化）')
     expect(screen.getByText(/marker执行：完成/)).toHaveTextContent('拒绝（当前）')
     expect(screen.queryByText('待审')).not.toBeInTheDocument()

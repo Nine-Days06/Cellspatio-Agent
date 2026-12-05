@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -14,12 +16,19 @@ from src.analysis.sc_pca import DIMENSION_RECORD_VERSION
 from src.api.deps import StoreDep
 from src.api.errors import EVIDENCE_ERRORS
 from src.api.project_runs import SAFE_ARTIFACTS, read_artifact, run_detail, run_summary
-from src.api.stage_lookup import require_parent, run_qc_root
+from src.api.stage_lookup import (
+    require_cluster,
+    require_parent,
+    require_pca,
+    require_stage,
+    run_qc_root,
+)
 from src.api.verified_artifact import read_verified_artifact
 from src.stage_defs import CLUSTER, PCA
 from src.ui.run_snapshot import RunSnapshot
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["project-runs"])
+logger = logging.getLogger(__name__)
 
 
 def _project(store: StoreDep, project_id: str) -> dict[str, Any]:
@@ -137,17 +146,19 @@ def get_run_umap(
     store: StoreDep,
 ) -> dict[str, Any]:
     """交互式 UMAP：只回坐标、簇标签与簇大小，逐细胞 barcode 不出后端。"""
-    _project(store, project_id)
-    _, run = _run(store, project_id, session_id, run_id)
-    attempt = run.attempt(CLUSTER.name, attempt_id)
-    if attempt is None:
-        raise HTTPException(404, "聚类尝试不存在")
-    root, blocked = _root(request, run)
-    pca_attempt_id = attempt.get("pca_attempt_id") or ""
-    pca = run.attempt(PCA.name, pca_attempt_id)
-    if pca is None:
-        raise HTTPException(404, "PCA 关联不存在")
+    try:
+        _project(store, project_id)
+        _, run = _run(store, project_id, session_id, run_id)
+    except sqlite3.Error as exc:
+        logger.error("run umap read failed: %s", type(exc).__name__)
+        raise HTTPException(409, "聚类状态读取失败，请检查本地数据库") from exc
+    attempt = require_stage(run, CLUSTER.name, attempt_id, "聚类关联不存在")
+    pca_attempt_id = attempt["pca_attempt_id"]
+    pca = require_stage(run, PCA.name, pca_attempt_id, "PCA 关联不存在")
     filter_attempt_id = require_parent(run, pca["filter_attempt_id"])["attempt_id"]
+    require_pca(run, filter_attempt_id, pca_attempt_id)
+    attempt = require_cluster(run, pca_attempt_id, attempt_id)
+    root, blocked = _root(request, run)
     points: list[dict[str, Any]] | None = None
     sizes: list[dict[str, Any]] | None = None
     cells = clusters = None
@@ -159,8 +170,18 @@ def get_run_umap(
     else:
         try:
             summary = checked_completed_cluster(run, attempt, root, DIMENSION_RECORD_VERSION)
+        except EVIDENCE_ERRORS as exc:
+            raise HTTPException(
+                409, "聚类来源、协议或本地产物已变化，坐标不能用于复核（绑定已失效）"
+            ) from exc
+        try:
             coords = _verified_rows(attempt, "umap_embeddings.csv")
             labels = _verified_rows(attempt, "clusters.csv")
+        except EVIDENCE_ERRORS as exc:
+            raise HTTPException(
+                409, "UMAP 坐标或聚类标签与登记身份不符，不能用于复核（成员或产物不一致）"
+            ) from exc
+        try:
             points = [
                 {
                     "x": float(point["UMAP_1"]),
@@ -169,6 +190,9 @@ def get_run_umap(
                 }
                 for point, label in zip(coords, labels, strict=True)
             ]
+        except ValueError as exc:
+            raise HTTPException(409, "UMAP 坐标与聚类标签的成员不一致，不能用于复核") from exc
+        try:
             sizes = [
                 {
                     "cluster_id": row["cluster_id"],
@@ -180,7 +204,7 @@ def get_run_umap(
             cells = summary["cells"]
             clusters = summary["clusters"]
         except EVIDENCE_ERRORS as exc:
-            raise HTTPException(409, "UMAP 坐标或聚类标签与登记身份不符，不能用于复核") from exc
+            raise HTTPException(409, "聚类汇总与坐标不一致，不能用于复核") from exc
     response.headers["Cache-Control"] = "no-store"
     return {
         "run_id": run["run_id"],

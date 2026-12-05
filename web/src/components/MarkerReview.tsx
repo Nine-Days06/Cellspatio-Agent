@@ -115,7 +115,13 @@ export function MarkerTable({ source, attemptId, clusterId = null }: { source: M
       getRowId={(row) => `${row.cluster_id}:${row.feature_key}`}
       loading={loading}
       filterPlaceholder="筛选簇、symbol 或统计值…"
-      emptyText={loading ? '读取候选表…' : '没有候选'}
+      emptyText={
+        loading
+          ? '读取候选表…'
+          : clusterId
+            ? `簇 ${clusterId} 没有候选；其他簇可能有结果。`
+            : '没有候选'
+      }
       onOpenRow={(row) => {
         restoreFocusRef.current = document.activeElement as HTMLElement | null
         setDetail(row)

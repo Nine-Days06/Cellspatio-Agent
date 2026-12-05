@@ -4,6 +4,7 @@ import { MarkerTable } from '@/components/MarkerReview'
 import type { MarkerSource } from '@/components/MarkerReview'
 import type { MarkerState, ProjectRunUmap, RunAttempt } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { stageActivity } from '@/lib/stageActivity'
 
 const ATTEMPT_LABEL: Record<string, string> = {
   pending: '未开始',
@@ -29,26 +30,30 @@ type UmapState =
 
 /** 坐标与簇大小只来自经校验的聚类尝试；切换 attempt 丢弃旧响应。 */
 function useUmap(projectId: string, sessionId: string, runId: string, attemptId: string | null): UmapState {
-  const [state, setState] = useState<UmapState>({ phase: 'loading' })
+  const [state, setState] = useState<{ attemptId: string | null; value: UmapState }>({
+    attemptId: null,
+    value: { phase: 'loading' },
+  })
   useEffect(() => {
     if (!attemptId) {
-      setState({ phase: 'error', message: '没有已完成的聚类尝试' })
+      setState({ attemptId: null, value: { phase: 'error', message: '没有已完成的聚类尝试' } })
       return
     }
     let ignore = false
-    setState({ phase: 'loading' })
+    setState({ attemptId, value: { phase: 'loading' } })
     fetchProjectRunUmap(projectId, sessionId, runId, attemptId)
       .then((data) => {
-        if (!ignore) setState({ phase: 'ready', data })
+        if (!ignore) setState({ attemptId, value: { phase: 'ready', data } })
       })
       .catch((err: Error) => {
-        if (!ignore) setState({ phase: 'error', message: err.message })
+        if (!ignore) setState({ attemptId, value: { phase: 'error', message: err.message } })
       })
     return () => {
       ignore = true
     }
   }, [projectId, sessionId, runId, attemptId])
-  return state
+  // 新 attempt 的首帧不能沿用上一尝试的数据或错误。
+  return state.attemptId === attemptId ? state.value : { phase: 'loading' }
 }
 
 const COLORS = ['#2563eb', '#db2777', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#dc2626', '#65a30d']
@@ -240,10 +245,12 @@ function MarkerPanel({
   source,
   clusterId,
   clusterAttempt,
+  running,
 }: {
   source: MarkerSource
   clusterId: string
   clusterAttempt: RunAttempt
+  running: boolean
 }) {
   const [state, setState] = useState<MarkerState | null>(null)
   const [error, setError] = useState('')
@@ -272,17 +279,19 @@ function MarkerPanel({
 
   const selected = state.attempts.find((item) => item.attempt_id === attemptId) ?? null
   const latest = state.cluster_review.latest_decision
-  const running = state.blocked.some((text) => text.includes('运行中'))
+  const busy = running || stageActivity({ attempts: state.attempts, executing: false }).running
   const clusterDecision: Decision = latest
     ? latest.invalidated_reason
-      ? running
+      ? busy
         ? 'blocked'
         : 'invalidated'
       : latest.decision
     : null
   const markerDecision: Decision = selected?.review
     ? selected.review.invalidated_reason
-      ? 'invalidated'
+      ? busy
+        ? 'blocked'
+        : 'invalidated'
       : selected.review.decision
     : null
 
@@ -334,8 +343,17 @@ function MarkerPanel({
               {selected.invalidated_reason ? (
                 <p className="text-xs text-[color:var(--review)]">尝试已失效：{selected.invalidated_reason}</p>
               ) : null}
-              {selected.status === 'completed' ? (
-                <MarkerTable source={source} attemptId={selected.attempt_id} clusterId={clusterId} />
+              {selected.status === 'completed' && !selected.invalidated_reason ? (
+                <MarkerTable
+                  key={`${selected.attempt_id}:${clusterId}`}
+                  source={source}
+                  attemptId={selected.attempt_id}
+                  clusterId={clusterId}
+                />
+              ) : selected.invalidated_reason ? (
+                <p className="text-xs text-muted-foreground">
+                  该 marker 尝试已失效，不读取候选；系统不会自动修复或重跑。
+                </p>
               ) : (
                 <p className="text-xs text-muted-foreground">
                   该 marker 尝试{attemptLabel(selected.status)}，不读取候选；系统不会自动重跑。
@@ -378,6 +396,7 @@ export function ClusterExplorer({
   const umap = useUmap(projectId, sessionId, runId, attemptId)
   const attempt = completed.find((item) => item.attempt_id === attemptId) ?? null
   const select = (cluster: string | null) => setPicked({ attemptId, cluster })
+  const running = stageActivity({ attempts, executing: false }).running
 
   if (completed.length === 0) {
     const statuses = attempts.length
@@ -430,6 +449,16 @@ export function ClusterExplorer({
           </button>
         ) : null}
       </div>
+      {attempts.some((item) => item.status !== 'completed') ? (
+        <p className="text-xs text-muted-foreground">
+          其他尝试不可交互：
+          {attempts
+            .filter((item) => item.status !== 'completed')
+            .map((item) => `${item.attempt_id?.slice(0, 8) ?? '未记录'} ${attemptLabel(item.status)}`)
+            .join('、')}
+          ；不会自动重跑。
+        </p>
+      ) : null}
 
       {umap.phase === 'loading' ? <p className="text-xs text-muted-foreground">读取坐标…</p> : null}
       {umap.phase === 'error' ? (
@@ -485,7 +514,12 @@ export function ClusterExplorer({
                   : `全图 · ${data.cells ?? '未记录'} 细胞 · ${data.clusters ?? '未记录'} 簇`}
               </p>
               {selected && source && attempt ? (
-                <MarkerPanel source={source} clusterId={selected} clusterAttempt={attempt} />
+                <MarkerPanel
+                  source={source}
+                  clusterId={selected}
+                  clusterAttempt={attempt}
+                  running={running}
+                />
               ) : null}
             </>
           ) : (

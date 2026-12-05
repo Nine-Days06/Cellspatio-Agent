@@ -47,3 +47,11 @@ def require_cluster(run: RunSnapshot, pca_attempt_id: str, attempt_id: str) -> d
     if cluster is None:
         raise HTTPException(404, "聚类关联不存在")
     return cluster
+
+
+def require_stage(run: RunSnapshot, stage: str, attempt_id: str, missing: str) -> dict[str, Any]:
+    """只按自身身份定位；父链由调用方继续用 require_parent/require_pca 核对。"""
+    attempt = run.attempt(stage, attempt_id)
+    if attempt is None:
+        raise HTTPException(404, missing)
+    return attempt
