@@ -47,12 +47,16 @@ KNOWLEDGE_OMITTED_SOURCES_NOTE = (
     "工具结果超出预算，已省略 {count} 个来源；next_cursor 已清空，请缩小查询。"
 )
 KNOWLEDGE_UNAVAILABLE = "knowledge_unavailable"
+KNOWLEDGE_DISABLED = "knowledge_disabled"
+KNOWLEDGE_UNCONFIGURED = "knowledge_unconfigured"
 INSUFFICIENT_EVIDENCE = "insufficient_evidence"
 CITATION_INVALID = "citation_invalid"
 CITATION_INVALID_MESSAGE = (
     "已检索到证据，但回答未通过引用校验。请展开证据面板查看本轮证据，然后重试。"
 )
 UNAVAILABLE_MESSAGE = "知识检索服务暂时不可用，请稍后重试。"
+KNOWLEDGE_DISABLED_MESSAGE = "知识库已禁用，请在配置中启用检索后端后重试。"
+KNOWLEDGE_UNCONFIGURED_MESSAGE = "知识库未配置，请先配置检索后端后重试。"
 CITATION_RETRY_NOTE = (
     "上一版回答未通过引用校验：至少引用一条本轮真实存在的 [E#] 编号，"
     "且不得出现不存在的编号；只使用对话中已返回的证据，不要再次调用工具。"
@@ -1151,6 +1155,21 @@ class AgentRuntime:
                 "continue_tool_loop": True,
             }
         if name == "search_knowledge" and knowledge_tool_enabled():
+            state = self._knowledge_backend_state()
+            if state != "enabled":
+                message = (
+                    KNOWLEDGE_DISABLED_MESSAGE
+                    if state == "disabled"
+                    else KNOWLEDGE_UNCONFIGURED_MESSAGE
+                )
+                return {
+                    "status": "error",
+                    "type": "general_response",
+                    "outcome": (
+                        KNOWLEDGE_DISABLED if state == "disabled" else KNOWLEDGE_UNCONFIGURED
+                    ),
+                    "message": message,
+                }
             return wm.search_knowledge_for_agent(
                 args.get("query", user_input),
                 context,
@@ -1187,3 +1206,20 @@ class AgentRuntime:
             return str(get_settings().backend)
         except Exception:  # noqa: BLE001 - 设置视图异常时按非远程处理
             return ""
+
+    def _knowledge_backend_state(self) -> Literal["disabled", "unconfigured", "enabled"]:
+        """区分显式关闭、未装配与可用，避免把配置问题都说成检索故障。"""
+        backend = getattr(self.workflow_manager, "knowledge_backend", None)
+        if backend is None:
+            return "unconfigured"
+        if getattr(backend, "settings", None) is None:
+            return "enabled"
+        name = self._knowledge_backend_name()
+        if name in {"off", "disabled"}:
+            return "disabled"
+        if not name:
+            return "unconfigured"
+        available = getattr(backend, "backends", None)
+        if isinstance(available, dict) and name not in available:
+            return "unconfigured"
+        return "enabled"

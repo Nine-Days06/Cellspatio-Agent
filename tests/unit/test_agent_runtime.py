@@ -54,6 +54,7 @@ class FakeWM:
         self.results = results
         self.calls: list[tuple[str, dict]] = []
         self.fallback_calls: list[str] = []
+        self.knowledge_backend = SimpleNamespace(settings=SimpleNamespace(backend="local"))
 
     def run_analysis_for_agent(self, analysis_type, params, context):
         self.calls.append(("run_analysis", {"analysis_type": analysis_type, "params": params}))
@@ -818,6 +819,55 @@ def test_service_failure_reports_unavailable_not_missing_evidence(monkeypatch):
     assert result["status"] == "error"
     assert result["outcome"] == "knowledge_unavailable"
     assert result["message"] == "知识检索服务暂时不可用，请稍后重试。"
+
+
+def test_knowledge_backend_off_reports_disabled(monkeypatch):
+    """后端显式关闭时，检索调用返回禁用文案与独立 outcome。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [_tool_call_response("search_knowledge", {"query": "TP53"}), _text_response("不应重试")]
+    )
+    workflow = FakeWM({})
+    workflow.knowledge_backend = SimpleNamespace(
+        settings=SimpleNamespace(backend="off"), backends={}
+    )
+    runtime, _ = _make_runtime(llm, workflow)
+
+    result = runtime.execute("TP53")
+
+    assert result["status"] == "error"
+    assert result["outcome"] == "knowledge_disabled"
+    assert "知识库已禁用" in result["message"]
+
+
+def test_knowledge_prompt_states_partial_coverage(monkeypatch):
+    """部分证据只支持部分判断时，提示须要求说明覆盖边界。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    from src.control.tools import build_system_prompt
+
+    prompt = build_system_prompt()
+
+    assert "only part of the question" in prompt
+    assert "which remain uncovered" in prompt
+
+
+def test_knowledge_backend_unavailable_reports_unconfigured(monkeypatch):
+    """选择的本地后端未装配时，检索调用返回未配置文案。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [_tool_call_response("search_knowledge", {"query": "TP53"}), _text_response("不应重试")]
+    )
+    workflow = FakeWM({})
+    workflow.knowledge_backend = SimpleNamespace(
+        settings=SimpleNamespace(backend="local"), backends={"remote": object()}
+    )
+    runtime, _ = _make_runtime(llm, workflow)
+
+    result = runtime.execute("TP53")
+
+    assert result["status"] == "error"
+    assert result["outcome"] == "knowledge_unconfigured"
+    assert "知识库未配置" in result["message"]
 
 
 def test_run_analysis_merges_regex_params_from_user_input():
