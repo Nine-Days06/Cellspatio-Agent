@@ -1,6 +1,7 @@
 """WorkflowRecorder 行为测试。"""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,6 +10,34 @@ from src.schemas.workflow import (
     IntentRecord,
     ParameterRecord,
 )
+
+
+def test_output_paths_excludes_capsule_metadata(tmp_path):
+    """复现对比只取分析输出，不把胶囊里的元数据当成脚本输出。"""
+    capsule = tmp_path / "capsule"
+    output = tmp_path / "de.csv"
+    execution = SimpleNamespace(
+        outputs=[
+            SimpleNamespace(name="capsule", path=str(capsule), type="other"),
+            SimpleNamespace(name="meta.json", path=str(capsule / "meta.json"), type="json"),
+            SimpleNamespace(name="de.csv", path=str(output), type="csv"),
+        ],
+        meta={"execution_result": {"results": {"output_file": str(output)}}},
+    )
+
+    assert WorkflowRecorder._output_paths(execution) == [str(output)]
+
+
+def test_script_for_provenance_reads_registered_script(tmp_path):
+    """固定阶段把 script.R 登记为产物时，也能采集脚本哈希。"""
+    script = tmp_path / "script.R"
+    script.write_text("print('qc')", encoding="utf-8")
+    execution = SimpleNamespace(
+        meta={},
+        outputs=[SimpleNamespace(name="script.R", path=str(script))],
+    )
+
+    assert WorkflowRecorder._script_for_provenance(execution) == "print('qc')"
 
 
 def _make_intent() -> "IntentRecord":
@@ -465,3 +494,35 @@ def test_finish_run_keeps_record_in_context(tmp_path, monkeypatch):
 
     assert run_id in recorder.get_context()
     assert recorder.get_record(run_id) is not None
+
+
+def test_finish_run_writes_provenance_and_capsule(tmp_path, monkeypatch):
+    """完成运行写入溯源，并把同一份摘要写进分析胶囊。"""
+    provenance = {"mode": "package", "app_build": "cellspatio-1+abc"}
+    monkeypatch.setattr(
+        "src.control.workflow_recorder.capture_provenance",
+        lambda **kwargs: provenance,
+    )
+    capsule = tmp_path / "capsule"
+    capsule.mkdir()
+    (capsule / "meta.json").write_text(json.dumps({"params": {}, "results": {}}), encoding="utf-8")
+    recorder = WorkflowRecorder(wrroc_base_dir=str(tmp_path / "wrroc"), repo_root=tmp_path)
+    run_id = recorder.start_execution(
+        intent={
+            "type": "analysis",
+            "analysis_type": "differential_expression",
+            "original_input": "test",
+        },
+        parameters={},
+        user_input="test",
+        context={},
+    )
+    recorder.record_output(run_id, name="capsule", path=str(capsule), type="other")
+
+    recorder.finish_run(run_id)
+
+    stored = json.loads((tmp_path / "wrroc" / run_id / "workflow.json").read_text(encoding="utf-8"))
+    assert stored["meta"]["provenance"] == provenance
+    capsule_meta = json.loads((capsule / "meta.json").read_text(encoding="utf-8"))
+    assert capsule_meta["provenance"] == provenance
+    assert not (tmp_path / "snapshots").exists()

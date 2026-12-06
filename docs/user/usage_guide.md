@@ -372,7 +372,11 @@ counts 必须是有限的非负整数，不能缺失或四舍五入；不支持 
 ### 6.4 溯源与复现
 
 - 运行记录：`.wrroc/<run_id>/workflow.json`；
-- 代码快照：`snapshots/<run_id>/`（Git worktree）；
+- 运行溯源：`workflow.json` 的 `meta.provenance` 记录模式、构建标识、版本、commit/dirty、
+  脚本 SHA-256、输入输出哈希、环境指纹和采集时间；打包客户端读取 `build-info.json`，
+  源码环境没有构建信息时用 Git，记为 `dev`；
+- 打包复现工作区：`<分析根>/replays/<run_id>/`，含 `recipe.json` 和 `script.R`；
+- 源码复现目录：`snapshots/<run_id>/`（旧 worktree 快照继续兼容）；
 - 复现胶囊：`data/analysis/capsules/<时间戳>/`（项目会话在 `data/projects/<id>/analysis/capsules/`）；
 - 数据血缘：`data/lineage.jsonl`。
 
@@ -389,11 +393,23 @@ counts 必须是有限的非负整数，不能缺失或四舍五入；不支持 
 
 ```bash
 python -m src.cli.replay <run_id>
+python -m src.cli.replay <run_id> --execute
+python -m src.cli.replay <run_id> --copy-inputs
+python -m src.cli.replay <run_id> --stages --session <session_id>
+python -m src.cli.snapshot audit [--size]
+python -m src.cli.snapshot prune --orphans [--apply]
+python -m src.cli.snapshot prune --run-id <run_id> [--apply]
 ```
 
-复现会读取已有快照并尽量恢复依赖；不会恢复数据文件或自动重跑分析。命令返回 `restored`
-表示只恢复了快照、分析未重跑；返回 `error` 表示未找到快照。运行记录/快照的生成
-取决于执行路径，不能把它当作所有对话的完整审计。
+`replay` 默认只恢复旧快照或组装配方，返回 `restored`，不执行分析。打包模式加
+`--execute` 才用包内 `runtime/` 重跑，执行前校验输入哈希，执行后对比输出哈希：一致
+返回 `reproduced`，缺失/不一致返回 `error` 并列出差异。默认引用原输入，只有
+`--copy-inputs` 才复制。当前构建标识与记录不同会给出警告，但不阻止重跑。
+
+`--stages --session` 只读列出已完成单细胞各固定阶段的脚本、元数据和产物指纹，不补跑
+缺少父阶段的证据。`snapshot audit` 同时盘点 Git 旧快照（含只有分支的旧快照）和打包
+`replays/`；`--size` 才递归计算大小。`prune` 默认 dry-run，必须显式 `--apply`，且只
+支持 `--orphans` 或 `--run-id`，不会按时间/数量自动删除。
 
 ## 7. 知识问答与知识库
 

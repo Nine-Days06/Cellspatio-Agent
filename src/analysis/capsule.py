@@ -13,6 +13,7 @@ def export_analysis_capsule(
     script_code: str,
     results: dict[str, Any],
     out_root: str | Path = "output/capsules",
+    provenance: dict[str, Any] | None = None,
 ) -> Path:
     """写入 `<out_root>/<timestamp>/` 并返回该目录路径"""
     root = Path(out_root)
@@ -35,6 +36,7 @@ def export_analysis_capsule(
                 "params": params,
                 "results": results,
                 "exported_at": ts,
+                **({"provenance": provenance} if provenance else {}),
             },
             ensure_ascii=False,
             indent=2,

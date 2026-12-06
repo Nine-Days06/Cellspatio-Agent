@@ -44,7 +44,8 @@
 | `python -m src.api` | 构建 agent、启动 uvicorn、延迟打开浏览器；存在 `web/dist/` 时挂载前端 |
 | `python -m src.main` | CLI 主类 `CellSpatioAgent`；交互式确认只在 Web 提供 |
 | `python -m src.public_api --root <data>` | 公共证据服务，默认 127.0.0.1:8700 |
-| `python -m src.cli.replay <run_id>` | 读取已有快照并恢复依赖，不重跑分析 |
+| `python -m src.cli.replay <run_id>` | 恢复/组装运行复现；`--execute` 才重跑 |
+| `python -m src.cli.snapshot audit\|prune` | 盘点或显式清理 Git 快照与打包 `replays/` |
 | `python -m src.cli.records export ...` | 导出会话/项目记录与产物清单 |
 
 更细的模块职责见[模块地图](modules.md)，跨层调用链见[关键流程](flows.md)。

@@ -130,10 +130,11 @@ def test_create_snapshot_rejects_symlink(tmp_path):
 
 
 def test_delete_snapshot_omits_empty_force_argument(tmp_path, monkeypatch):
-    """非强制删除不能把空字符串作为 git 参数传入。"""
+    """worktree 删除不能把空字符串作为 git 参数传入。"""
     mgr = SnapshotManager(tmp_path / "repo")
     snap = mgr.snapshots_dir / "run-001"
     snap.mkdir()
+    (snap / ".git").mkdir()
     calls = []
     monkeypatch.setattr(
         "src.control.snapshot_manager.subprocess.run",
@@ -152,7 +153,7 @@ def test_delete_snapshot_omits_empty_force_argument(tmp_path, monkeypatch):
 def test_delete_snapshot_does_not_report_success_when_git_fails(tmp_path, monkeypatch):
     """worktree 删除失败时不得继续删分支或声称成功。"""
     mgr = SnapshotManager(tmp_path / "repo")
-    (mgr.snapshots_dir / "run-001").mkdir()
+    (mgr.snapshots_dir / "run-001" / ".git").mkdir(parents=True)
     calls = []
     monkeypatch.setattr(
         "src.control.snapshot_manager.subprocess.run",
@@ -161,3 +162,55 @@ def test_delete_snapshot_does_not_report_success_when_git_fails(tmp_path, monkey
 
     assert not mgr.delete_snapshot("run-001")
     assert len(calls) == 1
+
+
+def test_delete_snapshot_removes_plain_directory(tmp_path):
+    """新式普通目录不进入 Git 分支删除逻辑。"""
+    mgr = SnapshotManager(tmp_path / "repo")
+    snap = mgr.snapshots_dir / "run-001"
+    snap.mkdir()
+
+    assert mgr.delete_snapshot("run-001")
+    assert not snap.exists()
+
+
+def test_materialize_snapshot_from_commit(tmp_path):
+    """无旧快照时按 commit 生成普通目录，而非新建分支。"""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@test.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / "result.csv").write_text("gene\nG1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+    mgr = SnapshotManager(repo)
+    path = mgr.materialize_snapshot("run-001", commit)
+
+    assert (path / "result.csv").read_text(encoding="utf-8") == "gene\nG1\n"
+    assert not (path / ".git").exists()
+    assert mgr.audit_entries()[0]["kind"] == "directory"
+
+
+def test_delete_branch_only_snapshot(tmp_path):
+    """只有 snapshot/* 分支、没有 worktree 的旧快照也能清理。"""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@test.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "init"], cwd=repo, check=True)
+    subprocess.run(["git", "branch", "snapshot/run-001"], cwd=repo, check=True)
+
+    mgr = SnapshotManager(repo)
+    assert mgr.audit_entries()[0]["kind"] == "branch"
+    assert mgr.delete_snapshot("run-001")
+    assert mgr._snapshot_branches() == set()

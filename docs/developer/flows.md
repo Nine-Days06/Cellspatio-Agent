@@ -15,7 +15,7 @@ POST /api/chat（SSE）
   → R 脚本生成 → 确认卡（SSE confirm_card）
   → /api/confirm → confirm_flow（script_confirm / script_cancel / data_confirm）
   → Rscript 执行 → 结果、空间图、修复脚本登记回原 run
-  → WorkflowRecorder / WRROC / SnapshotManager
+  → WorkflowRecorder / WRROC / provenance（复现时才用 SnapshotManager）
   → SSE delta / tool_status / confirm_card / chart / done
   → web/src/lib/sse.ts → web/src/store/chat.ts
 ```
@@ -114,9 +114,21 @@ WorkflowManager 与真实检索，只跑文献用例并报告回答与引用质�
 ## 记录、快照与溯源
 
 - `WorkflowRecorder` 写 `.wrroc/<run_id>/workflow.json`。
-- `SnapshotManager` 建 `snapshots/<run_id>/` Git worktree；同名快照直接复用，不 reset 覆盖。
+- 每次运行在 `meta.provenance` 记录模式、构建标识、版本、commit/dirty、脚本 SHA-256、
+  输入输出哈希、环境指纹和采集时间；打包模式读取 `build-info.json`，源码模式记录 Git
+  commit。分析胶囊 `meta.json` 写同一份摘要。
+- 非单细胞运行结束不再自动创建 worktree/分支。`SnapshotManager` 的根目录解析到主仓库
+  公共 Git 目录的父目录，并兼容分散在旧开发工作树里的 `snapshot/<run_id>`。
+- `ReplayWorkspace` 在会话分析根下组装 `replays/<run_id>/recipe.json` 和 `script.R`，
+  只查看、不执行；已有目录不覆盖。Git 模式无旧快照时用 `git archive` 按 commit 生成
+  普通目录，不创建分支。单细胞运行只记录溯源，不建快照。
 - recorder 的 run 表为实例级 ContextVar，实例之间不共享。
-- `python -m src.cli.replay <run_id>` 只恢复已有快照与依赖，不重跑分析。
+- `python -m src.cli.replay <run_id>` 默认只恢复/组装；`--execute` 才重跑，
+  打包模式使用内置 `runtime/`，执行前后校验输入/输出哈希；`--copy-inputs` 才复制输入。
+- `python -m src.cli.replay <run_id> --stages --session <sid>` 只读列出已完成单细胞阶段
+  的脚本、元数据和产物指纹，不补跑缺少的父阶段。
+- `python -m src.cli.snapshot audit [--size]` 盘点 Git 快照与打包 `replays/`；
+  `prune` 默认 dry-run，必须 `--orphans` 或 `--run-id` 加 `--apply` 才删除。
 - `python -m src.cli.records export session|project <id> --out record.zip` 导出记录；
   `--hash` 计算现存文件 SHA256，`--redact` 显式脱敏路径。
 

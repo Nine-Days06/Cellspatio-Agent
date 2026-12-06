@@ -85,6 +85,53 @@ if ($Bundled) {
     if ($LASTEXITCODE -ne 0) { throw "Bundled R is missing R>=4.6 or Seurat/presto/uwot" }
 }
 
+# 运行溯源：构建信息随 app 分发，运行时不再依赖本机 Git。
+$pyproject = Get-Content -Raw (Join-Path $root "pyproject.toml")
+$appVersion = if ($pyproject -match '(?m)^version\s*=\s*"([^"]+)"') { $Matches[1] } else { "0.0.0" }
+$sourceBase = (Resolve-Path -LiteralPath $root).Path.TrimEnd('\', '/')
+$sourceFiles = @(
+    Get-ChildItem -LiteralPath (Join-Path $root "src") -Recurse -File |
+        Where-Object { $_.FullName -notmatch '\\__pycache__\\' -and $_.Extension -ne '.pyc' }
+)
+$sourceFiles += Get-Item -LiteralPath (Join-Path $root "pyproject.toml")
+$sourceLines = $sourceFiles | Sort-Object FullName | ForEach-Object {
+    $relative = $_.FullName.Substring($sourceBase.Length).TrimStart('\', '/').Replace('\', '/')
+    "$relative=$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)"
+}
+$sourceSha256 = [System.BitConverter]::ToString(
+    [System.Security.Cryptography.SHA256]::Create().ComputeHash(
+        [System.Text.Encoding]::UTF8.GetBytes(($sourceLines -join "`n"))
+    )
+).Replace("-", "").ToLower()
+$sourceDigest = $sourceSha256.Substring(0, 8)
+$buildTime = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+$buildStamp = $buildTime -replace '[^0-9]', ''
+$pythonExe = if ($Bundled) { Join-Path $runtime "python\python.exe" } else { "python" }
+$rExe = if ($Bundled) { Join-Path $runtime "R\bin\Rscript.exe" } else { "Rscript" }
+$pythonVersion = (& $pythonExe -c "import platform; print(platform.python_version())" 2>$null | Select-Object -First 1)
+$rLines = @()
+if (Test-Path -LiteralPath $rExe) {
+    $rLines = @(& $rExe -e "cat(getRversion(), '\n'); for (p in c('Seurat','presto','Matrix','uwot','RcppAnnoy','igraph','jsonlite')) cat(p, '=', tryCatch(as.character(packageVersion(p)), error=function(e) ''), '\n', sep='')" 2>$null)
+}
+$rVersion = if ($rLines.Count -gt 0) { $rLines[0].Trim() } else { $null }
+$rPackages = @{}
+foreach ($line in ($rLines | Select-Object -Skip 1)) {
+    $parts = $line.Trim() -split "=", 2
+    if ($parts.Count -eq 2 -and $parts[1]) { $rPackages[$parts[0]] = $parts[1] }
+}
+$buildInfo = @{
+    app_build = "cellspatio-$appVersion+$sourceDigest-$buildStamp"
+    app_version = $appVersion
+    build_time = $buildTime
+    source_sha256 = $sourceSha256
+    env = @{
+        python = if ($pythonVersion) { $pythonVersion.Trim() } else { $null }
+        r = $rVersion
+        packages = $rPackages
+    }
+}
+$buildInfo | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $app "build-info.json") -Encoding UTF8
+
 if (-not $NoZip) {
     $kind = if ($Bundled) { "bundled" } else { "online" }
     $zip = Join-Path $out "cellspatio-$kind.zip"

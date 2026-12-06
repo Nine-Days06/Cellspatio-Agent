@@ -11,13 +11,16 @@
 from __future__ import annotations
 
 import contextvars
+import hashlib
+import json
+import logging
 import uuid
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from src.config import is_local_mode
 from src.control.kg_memory import KGMemory
+from src.control.provenance import capture_provenance
 from src.control.wrroc_store import WRROCStore
 from src.schemas.workflow import (
     AnalysisType,
@@ -32,6 +35,8 @@ from src.schemas.workflow import (
     WorkflowStep,
 )
 from src.ui.confirm_protocol import script_binding
+
+logger = logging.getLogger(__name__)
 
 
 class WorkflowRecorder:
@@ -244,24 +249,112 @@ class WorkflowRecorder:
         return execution
 
     def finish_run(self, run_id: str) -> Path:
-        """结束记录，返回完整 WorkflowExecution，并自动落盘到 WRROCStore + 创建 Git 快照 + 写入 LightRAG 知识图谱。"""
+        """结束记录，写入运行溯源并落盘到 WRROCStore。"""
         exec_ = self._require_execution(run_id)
+        exec_.meta["provenance"] = self._capture_provenance(exec_)
+        self._attach_capsule_provenance(exec_, exec_.meta["provenance"])
         # 转换为 WorkflowRun 并持久化
         run = self._to_workflow_run(exec_)
         wf_path = self.store.persist(run)
         # QC 的逐细胞证据和路径只留本地，不触发 Git 快照或共享 KG。
         if exec_.intent.analysis_type == AnalysisType.SINGLE_CELL:
             return wf_path
-        # 本地客户端没有 git 仓库，跳过 worktree 快照
-        if not is_local_mode():
-            from src.control.snapshot_manager import SnapshotManager
-
-            mgr = SnapshotManager(self.repo_root)
-            mgr.create_snapshot(run.run_id)
         # 自动写入 LightRAG 知识图谱
         if self.kg_memory:
             self.kg_memory.ingest(exec_)
         return wf_path
+
+    def _capture_provenance(self, exec_: WorkflowExecution) -> dict[str, Any]:
+        """采集本次运行的构建、Git、脚本、输入输出和环境摘要。"""
+        return capture_provenance(
+            script=self._script_for_provenance(exec_),
+            inputs=self._input_paths(exec_),
+            outputs=self._output_paths(exec_),
+            repo_root=self.repo_root,
+        )
+
+    @staticmethod
+    def _script_for_provenance(exec_: WorkflowExecution) -> str | None:
+        """从动态脚本、胶囊或已登记脚本产物中取实际脚本。"""
+        dynamic = exec_.meta.get("dynamic_script") or {}
+        script = dynamic.get("script")
+        if isinstance(script, str) and script:
+            return script
+        for output in exec_.outputs:
+            path = Path(output.path)
+            if output.name == "capsule":
+                script_path = path / "script.R"
+            elif path.name == "script.R":
+                script_path = path
+            else:
+                continue
+            if script_path.is_file():
+                return script_path.read_text(encoding="utf-8")
+        return None
+
+    @staticmethod
+    def _input_paths(exec_: WorkflowExecution) -> list[str]:
+        """汇总参数、动态脚本与下载资产中的输入路径。"""
+        candidates: list[str] = list(exec_.parameters.input_files)
+        dynamic_params = (exec_.meta.get("dynamic_script") or {}).get("params") or {}
+        for key in ("input_file", "group_csv"):
+            value = dynamic_params.get(key)
+            if value:
+                candidates.append(str(value))
+        for asset in (exec_.meta.get("context") or {}).get("downloaded_assets", []):
+            value = asset.get("access_path")
+            if value:
+                candidates.append(str(value))
+        return list(dict.fromkeys(candidates))
+
+    @staticmethod
+    def _output_paths(exec_: WorkflowExecution) -> list[str]:
+        """汇总已登记输出与执行结果中的输出路径。"""
+        capsule_roots = [Path(output.path) for output in exec_.outputs if output.name == "capsule"]
+        candidates = [
+            output.path
+            for output in exec_.outputs
+            if output.type != "other"
+            and not any(Path(output.path).is_relative_to(root) for root in capsule_roots)
+        ]
+        result = (exec_.meta.get("execution_result") or {}).get("results") or {}
+        for key in ("output_file", "plot_file"):
+            value = result.get(key)
+            if value:
+                candidates.append(str(value))
+        return list(dict.fromkeys(candidates))
+
+    @staticmethod
+    def _attach_capsule_provenance(exec_: WorkflowExecution, provenance: dict[str, Any]) -> None:
+        """把同一份溯源摘要写进分析胶囊；胶囊损坏不影响运行记录。"""
+        for output in exec_.outputs:
+            if output.name != "capsule":
+                continue
+            capsule_root = Path(output.path)
+            meta_path = capsule_root / "meta.json"
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                logger.warning("读取胶囊元数据失败，跳过溯源写入: %s", exc)
+                continue
+            if not isinstance(meta, dict):
+                continue
+            meta["provenance"] = provenance
+            try:
+                meta_path.write_text(
+                    json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except OSError as exc:
+                logger.warning("写入胶囊溯源失败: %s", exc)
+                continue
+            # 胶囊 meta.json 在产物登记后又被改写，同步更新已记录的哈希。
+            for item in exec_.outputs:
+                path = Path(item.path)
+                if path.is_file() and path.is_relative_to(capsule_root):
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                    if item.meta.get("sha256"):
+                        item.meta["sha256"] = digest
+                        item.meta["size_bytes"] = path.stat().st_size
 
     def _to_workflow_run(self, exec_: WorkflowExecution) -> WorkflowRun:
         """将 WorkflowExecution 转换为 WorkflowRun 供 WRROCStore 使用。"""

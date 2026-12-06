@@ -9,7 +9,7 @@
 |---|---|
 | `src/api/` | FastAPI 路由、应用工厂、SSE、会话锁、回合注册表（稳定 `turn_id`、有界事件缓冲与游标补发）、工作区中间件、登录/上传、受控阶段、阶段摘要、项目运行只读映射与证据检查清单、单簇候选与暂定记录、项目研究背景的保存/预览/一次性注入、状态栏遥测、桌面宿主 token/CORS 边界与桌面 LLM 设置路由 |
 | `src/research_context.py` | 研究背景字段标签、顺序与本轮附加文本的唯一后端来源；API、存储与运行时共用 |
-| `src/control/` | Agent 运行时、工具路由、技能、工作流、WRROC、快照、KG 记忆 |
+| `src/control/` | Agent 运行时、工具路由、技能、工作流、WRROC、运行溯源、复现工作区、快照、KG 记忆 |
 | `src/analysis/` | 受控单细胞固定工具、动态 R 脚本执行、产物与复核校验 |
 | `src/ui/` | SQLite 会话/工作区/账户与项目研究背景存储、会话标题来源与自动命名（`session_title.py`）、确认流程、阶段生命周期与簇暂定记录、到期清理与占用管理 |
 | `src/knowledge/` | LightRAG 封装、PG 存储、知识导入与问答、Ollama 运行时；桌面本地 SQLite/FTS5 库、后端切换与远程令牌 |
@@ -20,7 +20,7 @@
 | `src/data/` | GEO/KEGG/UniProt/Reactome/HPA fetcher、基因映射、10x 校验 |
 | `src/skills/` | 技能 Base/Manifest/Registry/Loader 与热重载 |
 | `src/schemas/` | 工作流等共享数据结构 |
-| `src/cli/` | 记录、回放、证据治理、工作区清理、管理账户初始化与知识只读令牌命令 |
+| `src/cli/` | 记录、回放、快照盘点/清理、证据治理、工作区清理、管理账户初始化与知识只读令牌命令 |
 | `src/reasoning.py` | 流式思考字段提取：统一识别供应商 delta 上的思考与正文 |
 | `src/stage_defs.py` | 阶段名、产物目录名、失败阶段的唯一来源 |
 | `web/src/` | `pages` 页面、`lib` 传输/契约/阶段门禁、`store` zustand、`components` 交互 |

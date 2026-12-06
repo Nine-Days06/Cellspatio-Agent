@@ -34,3 +34,20 @@ def test_export_same_timestamp_does_not_overwrite(tmp_path, monkeypatch):
     assert first != second
     assert (first / "question.txt").read_text(encoding="utf-8") == "q1"
     assert (second / "question.txt").read_text(encoding="utf-8") == "q2"
+
+
+def test_export_writes_provenance_when_given(tmp_path):
+    """提供溯源摘要时写入胶囊 meta.json。"""
+    out = export_analysis_capsule(
+        "q",
+        {},
+        {},
+        "",
+        {},
+        out_root=tmp_path,
+        provenance={"mode": "package", "app_build": "cellspatio-1+abc"},
+    )
+    import json
+
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert meta["provenance"]["mode"] == "package"

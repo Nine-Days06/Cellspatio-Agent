@@ -35,7 +35,7 @@ class BaseRGenerator:
 def test_full_workflow_with_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, requires_confirmation: bool
 ) -> None:
-    """直接执行或跨请求确认完成后生成真实 Git 快照，Replay 只恢复快照。"""
+    """直接执行或跨请求确认只记录溯源，Replay 再按 commit 物化目录。"""
     monkeypatch.setenv("CELLSPATIO_LOCAL", "0")
     monkeypatch.setenv("CELLSPATIO_SESSIONS_DB", str(tmp_path / "sessions.db"))
     repo = tmp_path / "repo"
@@ -97,5 +97,8 @@ def test_full_workflow_with_snapshot(
     assert Path(result["results"]["output_file"]).is_file()
     assert any(output.path == result["results"]["output_file"] for output in run.outputs)
     snapshots = SnapshotManager(repo).list_snapshots()
-    assert list(snapshots) == [run.run_id]
-    assert replay_run(run.run_id, repo_root=repo)["status"] == "restored"
+    assert snapshots == {}
+    replayed = replay_run(run.run_id, repo_root=repo)
+    assert replayed["status"] == "restored"
+    assert replayed["kind"] == "git_archive"
+    assert Path(replayed["snapshot_path"]).is_dir()

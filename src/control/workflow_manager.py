@@ -154,6 +154,13 @@ class WorkflowManager:
             self.workflow_recorder.record_output(
                 run_id, name="capsule", path=str(capsule_dir), type="other"
             )
+        qc_artifacts = (result.get("results") or {}).get("qc_artifacts") or {}
+        for name, raw_path in qc_artifacts.items():
+            path = Path(raw_path)
+            if path.is_file():
+                self.workflow_recorder.record_output(
+                    run_id, name=str(name), path=str(path), type="other"
+                )
         paths = [
             (result.get("results") or {}).get("output_file"),
             (result.get("results") or {}).get("plot_file"),
