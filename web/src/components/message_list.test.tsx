@@ -112,6 +112,49 @@ describe('空内容兜底（约束 1）', () => {
     expect(screen.getByText('证据原文')).toBeInTheDocument()
   })
 
+  it('历史消息中的引用与证据锚点按消息独立重建，刷新后仍可打开', () => {
+    const { container } = render(
+      <MessageList
+        {...baseProps}
+        messages={[
+          msg({
+            id: 1,
+            content: '旧建议 [E1]',
+            results: {
+              knowledge_evidence: {
+                outcome: 'supported_answer',
+                evidence: [
+                  { evidence_id: 'E1', title: 'A paper', content: '旧证据' },
+                ],
+                sources: [],
+                citations: ['E1'],
+                claims: [],
+              },
+            },
+          }),
+          msg({
+            id: 2,
+            content: '新建议 [E1]',
+            results: {
+              knowledge_evidence: {
+                outcome: 'supported_answer',
+                evidence: [
+                  { evidence_id: 'E1', title: 'A paper', content: '新证据' },
+                ],
+                sources: [],
+                citations: ['E1'],
+                claims: [],
+              },
+            },
+          }),
+        ]}
+      />,
+    )
+
+    expect(container.querySelector('#evidence-1-E1')).toBeInTheDocument()
+    expect(container.querySelector('#evidence-2-E1')).toBeInTheDocument()
+  })
+
   it('只有来源清单、没有证据正文时也不显示空消息兜底', () => {
     render(
       <MessageList

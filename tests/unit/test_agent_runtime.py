@@ -1313,3 +1313,44 @@ def test_knowledge_history_keeps_claims_but_strips_evidence_and_sources():
     assert "SECRET_CHUNK" not in rendered and "PRIVATE_PATH" not in rendered
     assert "结构化论断" in out[1]["content"]
     assert "TP53 是抑癌基因 [E1]" in out[1]["content"]
+
+
+def test_knowledge_history_preserves_citations_across_turns():
+    """历史消息各自保留引用；后续轮次不覆盖旧消息出处。"""
+    from src.control import compact
+
+    rt, _ = _make_runtime(None)
+    history = compact.prepare_history(
+        [
+            {
+                "role": "assistant",
+                "content": "旧建议 [E1]",
+                "results": {
+                    "knowledge_evidence": {
+                        "outcome": "supported_answer",
+                        "evidence": [{"evidence_id": "E1", "content": "OLD_SECRET"}],
+                        "sources": [],
+                        "claims": [],
+                    }
+                },
+            },
+            {
+                "role": "assistant",
+                "content": "新建议 [E1]",
+                "results": {
+                    "knowledge_evidence": {
+                        "outcome": "supported_answer",
+                        "evidence": [{"evidence_id": "E1", "content": "NEW_SECRET"}],
+                        "sources": [],
+                        "claims": [],
+                    }
+                },
+            },
+        ]
+    )
+    out = rt._build_messages("继续", {"history": history})
+
+    rendered = str(out)
+    assert "OLD_SECRET" not in rendered and "NEW_SECRET" not in rendered
+    assert "旧建议 [E1]" in out[1]["content"]
+    assert "新建议 [E1]" in out[2]["content"]
