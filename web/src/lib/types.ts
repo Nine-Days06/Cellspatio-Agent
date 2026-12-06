@@ -666,19 +666,31 @@ export interface KnowledgeSettingsView {
   has_token: boolean
 }
 
+export interface LlmModel {
+  id: string
+  name: string
+  efforts: string[]
+  effort_param: 'reasoning_effort' | 'thinking' | ''
+}
+
 export interface LlmPreset {
   id: string
   label: string
   client: 'openai' | 'zhipuai'
   base_url: string
-  models: string[]
+  effort_param: 'reasoning_effort' | 'thinking' | ''
+  models: LlmModel[]
+  connected: boolean
 }
 
 export interface LlmSettingsView {
   provider: string
   model: string
   base_url: string
+  reasoning_effort: string
   onboarded: boolean
   configured: boolean
+  connected: string[]
+  disabled_models: Record<string, string[]>
   presets: LlmPreset[]
 }

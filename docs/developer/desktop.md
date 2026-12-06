@@ -74,10 +74,16 @@ Windows 安装包和 Tauri 便携 ZIP 都复用 `dist/client/cellspatio`：
 - 日志超过 5 MiB 时轮换为 `desktop.log.1`。
 - 本地令牌只存在于 Rust 内存和注入脚本中，不写入磁盘、日志或 URL。
 - 知识库访问令牌在 Windows 凭据管理器，不随便携目录复制；换机后需要重新输入。
-- 模型配置在 `<data>/llm.json`（供应商、模型、BaseURL、是否完成引导），API Key 存
-  Windows 凭据管理器 `CellSpatioLLM/api-key`，由 Rust 注入子进程环境变量
-  `CELLSPATIO_LLM_API_KEY`，不写盘、不进日志；保存后 Key 同时留在进程内存，供同会话内
+- 模型配置在 `<data>/llm.json`（供应商、模型、BaseURL、推理强度、按供应商的禁用模型
+  清单、是否完成引导）；
+  API Key 按供应商存 Windows 凭据管理器 `CellSpatioLLM/<provider>`，清单记在
+  `CellSpatioLLM/providers`，由 Rust 以 JSON Map 注入 `CELLSPATIO_LLM_KEYS`，不写盘、
+  不进日志。旧版 `CellSpatioLLM/api-key` 启动时归入 llm.json 当前供应商，并继续注入
+  `CELLSPATIO_LLM_API_KEY` 兼容未迁移安装。保存后 Key 同时留在进程内存，供同会话内
   换供应商/模型复用，重启后从凭据库重新注入。
+- 模型目录缓存在 `<data>/models_dev.json`：启动先读旧缓存，超过 24 小时才在后台
+  刷新 models.dev；离线或未收录的供应商回退 `llm_settings.py` 的静态模型清单，
+  设置接口从不等待网络。
 - 首次启动引导依次选择模型、可选连接服务端知识库、完成；可跳过，跳过状态记在
   `llm.json`，首页常驻“未配置模型”提示。hosted 不显示引导。
 - 启动完成后直接恢复上次会话（`cellspatio.lastSession`），不再每次经过首页；首页只在

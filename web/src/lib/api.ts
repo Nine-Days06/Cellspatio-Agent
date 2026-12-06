@@ -314,6 +314,8 @@ export function updateLlmSettings(body: {
   model: string
   base_url: string
   api_key?: string
+  reasoning_effort?: string
+  disabled_models?: Record<string, string[]>
   onboarded?: boolean
 }): Promise<LlmSettingsView> {
   return requestJson('/api/llm/settings', jsonInit('PUT', body))
@@ -328,6 +330,6 @@ export function testLlmConnection(body: {
   return requestJson('/api/llm/test', jsonInit('POST', body))
 }
 
-export function clearLlmKey(): Promise<LlmSettingsView> {
-  return requestJson('/api/llm/clear-key', jsonInit('POST', {}))
+export function clearLlmKey(provider?: string): Promise<LlmSettingsView> {
+  return requestJson('/api/llm/clear-key', jsonInit('POST', provider ? { provider } : {}))
 }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,8 @@ PRESETS: list[dict[str, Any]] = [
         "label": "智谱 GLM",
         "client": "zhipuai",
         "base_url": "",
+        "effort_param": "thinking",
+        "models_dev_id": "zhipuai",
         "models": ["glm-4-flash", "glm-4-plus", "glm-4-air", "glm-4.6"],
     },
     {
@@ -25,6 +27,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "DeepSeek",
         "client": "openai",
         "base_url": "https://api.deepseek.com",
+        "models_dev_id": "deepseek",
         "models": ["deepseek-chat", "deepseek-reasoner"],
     },
     {
@@ -32,6 +35,8 @@ PRESETS: list[dict[str, Any]] = [
         "label": "OpenAI",
         "client": "openai",
         "base_url": "https://api.openai.com/v1",
+        "effort_param": "reasoning_effort",
+        "models_dev_id": "openai",
         "models": ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini"],
     },
     {
@@ -39,6 +44,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "Moonshot Kimi",
         "client": "openai",
         "base_url": "https://api.moonshot.cn/v1",
+        "models_dev_id": "moonshotai",
         "models": ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
     },
     {
@@ -46,6 +52,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "阿里云百炼 Qwen",
         "client": "openai",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "models_dev_id": "alibaba",
         "models": ["qwen-max", "qwen-plus", "qwen-turbo", "qwen-long"],
     },
     {
@@ -53,6 +60,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "硅基流动 SiliconFlow",
         "client": "openai",
         "base_url": "https://api.siliconflow.cn/v1",
+        "models_dev_id": "siliconflow",
         "models": [
             "deepseek-ai/DeepSeek-V3",
             "Qwen/Qwen2.5-72B-Instruct",
@@ -64,6 +72,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "MiniMax",
         "client": "openai",
         "base_url": "https://api.minimax.chat/v1",
+        "models_dev_id": "minimax",
         "models": ["MiniMax-Text-01"],
     },
     {
@@ -71,6 +80,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "OpenRouter",
         "client": "openai",
         "base_url": "https://openrouter.ai/api/v1",
+        "models_dev_id": "openrouter",
         "models": [
             "openai/gpt-4o",
             "anthropic/claude-3.5-sonnet",
@@ -83,6 +93,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "Groq",
         "client": "openai",
         "base_url": "https://api.groq.com/openai/v1",
+        "models_dev_id": "groq",
         "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
     },
     {
@@ -90,6 +101,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "Together AI",
         "client": "openai",
         "base_url": "https://api.together.xyz/v1",
+        "models_dev_id": "togetherai",
         "models": [
             "meta-llama/Llama-3.3-70B-Instruct-Turbo",
             "Qwen/Qwen2.5-72B-Instruct-Turbo",
@@ -100,6 +112,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "Fireworks AI",
         "client": "openai",
         "base_url": "https://api.fireworks.ai/inference/v1",
+        "models_dev_id": "fireworks-ai",
         "models": ["accounts/fireworks/models/llama-v3p3-70b-instruct"],
     },
     {
@@ -107,6 +120,7 @@ PRESETS: list[dict[str, Any]] = [
         "label": "本地 Ollama",
         "client": "openai",
         "base_url": "http://localhost:11434/v1",
+        "requires_key": False,
         "models": ["llama3.1", "qwen2.5", "deepseek-r1"],
     },
     {
@@ -120,10 +134,70 @@ PRESETS: list[dict[str, Any]] = [
 
 PRESET_MAP = {preset["id"]: preset for preset in PRESETS}
 
+# 环境变量里已有的 Key 同样视为已连接，方便本地/服务端配置。
+KEY_ENV_VARS: dict[str, tuple[str, ...]] = {
+    "zhipu": ("ZHIPU_API_KEY", "ZHIPUAI_API_KEY"),
+    "deepseek": ("DEEPSEEK_API_KEY",),
+    "openai": ("OPENAI_API_KEY",),
+    "moonshot": ("MOONSHOT_API_KEY",),
+    "dashscope": ("DASHSCOPE_API_KEY",),
+    "siliconflow": ("SILICONFLOW_API_KEY",),
+    "minimax": ("MINIMAX_API_KEY",),
+    "openrouter": ("OPENROUTER_API_KEY",),
+    "groq": ("GROQ_API_KEY",),
+    "together": ("TOGETHER_API_KEY",),
+    "fireworks": ("FIREWORKS_API_KEY",),
+}
+
 
 def find_preset(provider: str) -> dict[str, Any] | None:
     """按 id 取供应商预设；未知返回 None（视为自定义 OpenAI 兼容）。"""
     return PRESET_MAP.get((provider or "").strip())
+
+
+def provider_keys_from_env() -> dict[str, str]:
+    """收集各供应商环境变量中的 Key；空值不占位。"""
+    keys: dict[str, str] = {}
+    for provider, names in KEY_ENV_VARS.items():
+        value = next(
+            (os.environ[name].strip() for name in names if os.environ.get(name, "").strip()),
+            "",
+        )
+        if value:
+            keys[provider] = value
+    return keys
+
+
+def injected_provider_keys() -> dict[str, str]:
+    """桌面 sidecar 注入的 JSON Map；格式错误按未注入处理。"""
+    raw = os.environ.get("CELLSPATIO_LLM_KEYS", "").strip()
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {
+        str(provider): str(key)
+        for provider, key in payload.items()
+        if str(provider).strip() and str(key).strip()
+    }
+
+
+def clean_disabled_models(payload: Any) -> dict[str, list[str]]:
+    """过滤禁用清单的脏值：只留非空字符串、去重并丢掉空供应商。"""
+    if not isinstance(payload, dict):
+        return {}
+    cleaned: dict[str, list[str]] = {}
+    for provider, ids in payload.items():
+        if not isinstance(ids, list):
+            continue
+        models = list(dict.fromkeys(str(model).strip() for model in ids if str(model).strip()))
+        if models:
+            cleaned[str(provider).strip()] = models
+    return {provider: models for provider, models in cleaned.items() if provider}
 
 
 def build_llm_client(provider: str, model: str, base_url: str, api_key: str) -> tuple[Any, str]:
@@ -156,6 +230,8 @@ class LlmSettings:
     provider: str = ""
     model: str = ""
     base_url: str = ""
+    reasoning_effort: str = ""
+    disabled_models: dict[str, list[str]] = field(default_factory=dict)
     onboarded: bool = False
 
 
@@ -181,6 +257,8 @@ class LlmSettingsStore:
             provider=str(payload.get("provider") or ""),
             model=str(payload.get("model") or ""),
             base_url=str(payload.get("base_url") or ""),
+            reasoning_effort=str(payload.get("reasoning_effort") or ""),
+            disabled_models=clean_disabled_models(payload.get("disabled_models")),
             onboarded=bool(payload.get("onboarded")),
         )
 
@@ -195,6 +273,8 @@ class LlmSettingsStore:
         provider: str | None = None,
         model: str | None = None,
         base_url: str | None = None,
+        reasoning_effort: str | None = None,
+        disabled_models: dict[str, list[str]] | None = None,
         onboarded: bool | None = None,
     ) -> LlmSettings:
         """更新并落盘设置；只写非密钥字段。"""
@@ -205,6 +285,10 @@ class LlmSettingsStore:
                 self._settings.model = model.strip()
             if base_url is not None:
                 self._settings.base_url = base_url.strip()
+            if reasoning_effort is not None:
+                self._settings.reasoning_effort = reasoning_effort.strip()
+            if disabled_models is not None:
+                self._settings.disabled_models = clean_disabled_models(disabled_models)
             if onboarded is not None:
                 self._settings.onboarded = onboarded
             self._write()
@@ -218,6 +302,8 @@ class LlmSettingsStore:
             "provider": self._settings.provider,
             "model": self._settings.model,
             "base_url": self._settings.base_url,
+            "reasoning_effort": self._settings.reasoning_effort,
+            "disabled_models": self._settings.disabled_models,
             "onboarded": self._settings.onboarded,
         }
         temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
