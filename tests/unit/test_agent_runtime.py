@@ -874,11 +874,33 @@ def test_discussion_blocks_execution_tools(monkeypatch):
     assert "找簇 marker" in system
     assert "条件差异" in system
     assert "[E#]" in system
+    assert "哪项事实改变了判断" in system
+    assert "本会话已明确的事实" in system
+    assert "不生成执行确认卡" in system
     assert [message["role"] for message in llm.calls[1]["messages"][-3:]] == [
         "assistant",
         "tool",
         "user",
     ]
+
+
+def test_discussion_history_context_preserved_verbatim():
+    llm = FakeLLM([_text_response("更新后的建议")])
+    runtime, _ = _make_runtime(llm, FakeWM({}))
+    history = [
+        {"role": "user", "content": "每组有三个供体"},
+        {"role": "assistant", "content": "建议 pseudobulk [E1]"},
+    ]
+
+    runtime.execute(
+        "修正：每组的三个样本只是同一供体分装的技术重复",
+        context={"history": history},
+        discussion=True,
+    )
+
+    messages = llm.calls[0]["messages"]
+    assert {"role": "assistant", "content": "建议 pseudobulk [E1]"} in messages
+    assert messages[-1]["content"] == "修正：每组的三个样本只是同一供体分装的技术重复"
 
 
 def test_discussion_llm_exception_does_not_fall_back():
