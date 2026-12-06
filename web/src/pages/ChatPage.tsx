@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, LogOut, Square } from 'lucide-react'
+import { ArrowUp, BookOpen, LogOut, Square } from 'lucide-react'
 import { APP_VERSION, StatusBar } from '@/components/AppChrome'
 import { ComposerModelPicker } from '@/components/ComposerModelPicker'
 import { ResearchContextPicker } from '@/components/ResearchContextPicker'
@@ -96,6 +96,8 @@ function workspaceSummary(workspace?: WorkspaceInfo): string {
 export function ChatPage() {
   // 输入区本地状态：draft 属于流式输出，输入框不共用
   const [input, setInput] = useState('')
+  const [discussionMode, setDiscussionMode] = useState(false)
+  const lastSentDiscussionRef = useRef(false)
   /** 已预览的研究背景；发送一次后清空，下一轮必须重新选择。 */
   const [researchPreview, setResearchPreview] = useState<ResearchContextPreview | null>(null)
   const [researchPickerKey, setResearchPickerKey] = useState(0)
@@ -467,7 +469,8 @@ export function ChatPage() {
       : undefined
     setResearchPreview(null)
     setResearchPickerKey((key) => key + 1)
-    void send(prompt, selection)
+    lastSentDiscussionRef.current = discussionMode
+    void send(prompt, selection, undefined, discussionMode)
   }
 
   /** 约束 1 重试：重发本会话最后一条用户消息 */
@@ -479,7 +482,12 @@ export function ChatPage() {
     if (lastUserAt < 0) return
     dispatchConfirm({ type: 'reset' })
     // 复用提交身份：服务端若已收到同一轮，会回放而不是再跑一次模型。
-    void send(history[lastUserAt].content, undefined, state.lastSubmissionId ?? undefined)
+    void send(
+      history[lastUserAt].content,
+      undefined,
+      state.lastSubmissionId ?? undefined,
+      lastSentDiscussionRef.current,
+    )
   }
 
   /** 确认执行：先派发 submit（覆盖旧失败态）；成功按 action 回写卡片状态 / 清卡（T7 契约） */
@@ -886,7 +894,11 @@ export function ChatPage() {
           softWarn={softWarn}
           projectId={currentSession?.project_id}
           onRetry={handleRetry}
-          onStarter={(prompt) => { setInput(prompt); inputRef.current?.focus() }}
+          onStarter={(prompt, discussion) => {
+            setInput(prompt)
+            setDiscussionMode(discussion ?? false)
+            inputRef.current?.focus()
+          }}
           onSelectEvidence={selectEvidence}
           onEvidenceInView={followEvidence}
         />
@@ -964,7 +976,22 @@ export function ChatPage() {
               </button>
             )}
           </div>
-          <ComposerModelPicker />
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              aria-pressed={discussionMode}
+              onClick={() => setDiscussionMode((v) => !v)}
+              className={
+                discussionMode
+                  ? 'mt-1 flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-xs text-primary-foreground'
+                  : 'mt-1 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground'
+              }
+            >
+              <BookOpen className="size-3" aria-hidden="true" />
+              只读方法讨论
+            </button>
+            <ComposerModelPicker />
+          </div>
           </div>
           <p className="composer-help mt-2 text-xs text-muted-foreground">Enter 发送，Shift + Enter 换行；分析须独立授权。</p>
           </div>

@@ -38,6 +38,7 @@ export interface StreamChatOptions {
   prompt: string
   researchContext?: ResearchContextSelection
   submissionId?: string
+  discussion?: boolean
   onEvent: (event: SseEvent) => void
   onEnd: (reason: EndReason) => void
   /** 响应头里的稳定回合身份；用于停止与续接。 */
@@ -76,6 +77,7 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
         prompt,
         ...(options.researchContext ? { research_context: options.researchContext } : {}),
         ...(options.submissionId ? { submission_id: options.submissionId } : {}),
+        ...(options.discussion ? { discussion: true } : {}),
       }),
       signal,
     })

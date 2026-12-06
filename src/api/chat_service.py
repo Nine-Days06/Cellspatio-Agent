@@ -170,6 +170,7 @@ def run_turn(
     emit: Emit,
     before_done: BeforeDone | None = None,
     research_context: str | None = None,
+    discussion: bool = False,
 ) -> dict[str, Any]:
     """执行一轮对话并返回运行时结果。
 
@@ -224,7 +225,11 @@ def run_turn(
         return delivered
 
     result = agent.agent_runtime.execute(
-        prompt, context, on_event=record, research_context=research_context
+        prompt,
+        context,
+        on_event=record,
+        research_context=research_context,
+        discussion=discussion,
     )
 
     results = result.get("results")

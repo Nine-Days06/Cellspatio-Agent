@@ -57,6 +57,14 @@ CITATION_RETRY_NOTE = (
     "上一版回答未通过引用校验：至少引用一条本轮真实存在的 [E#] 编号，"
     "且不得出现不存在的编号；只使用对话中已返回的证据，不要再次调用工具。"
 )
+DISCUSSION_SYSTEM_NOTE = (
+    "\n\n## 本轮模式：只读方法讨论\n"
+    "只能检索文献并回答方法问题；不得调用执行类工具，"
+    "不得生成分析脚本或运行分析。回答须区分文献事实、推断与仍待核对的信息。"
+)
+DISCUSSION_BLOCK_NOTE = (
+    "只读讨论模式：该工具不会执行。请仅基于文献检索结果回答方法问题，并说明证据边界。"
+)
 _CITATION_RE = re.compile(r"\[(E\d+)\]")
 _CLAIMS_BLOCK_RE = re.compile(r"\n?```claims\s*(.*?)\s*```", re.DOTALL)
 PUBLIC_EVIDENCE_FIELDS = (
@@ -208,6 +216,7 @@ class AgentRuntime:
         context: dict[str, Any] | None = None,
         on_event: Callable[[dict], bool] | None = None,
         research_context: str | None = None,
+        discussion: bool = False,
     ) -> dict[str, Any]:
         """执行一轮 tool-calling。
 
@@ -225,13 +234,27 @@ class AgentRuntime:
         context.setdefault("last_user_input", user_input)
 
         if self.llm_client is None:
+            if discussion:
+                return {
+                    "status": "error",
+                    "type": "general_response",
+                    "message": "只读讨论模式不可用：缺少模型客户端。",
+                }
             return self._legacy_fallback(user_input, context)
 
-        hint = self._route_hint(user_input)
+        hint = None if discussion else self._route_hint(user_input)
         messages = self._build_messages(
-            user_input, context, hint=hint, research_context=research_context
+            user_input,
+            context,
+            hint=hint,
+            research_context=research_context,
+            discussion=discussion,
         )
         schemas = build_tool_schemas()
+        if discussion:
+            schemas = [
+                schema for schema in schemas if schema["function"]["name"] == "search_knowledge"
+            ]
         # 只有本轮已经检索过，最终回答才缓冲到校验后；未检索的普通对话保持逐字流式。
         buffering = False
         dispatched: dict[str, Any] | None = None
@@ -303,6 +326,30 @@ class AgentRuntime:
                 # 一期契约：只执行第一个工具；是否立即返回见下方
                 # 流式/非流式的终态集合判定（STREAM_TERMINAL_STATUSES）
                 name = tool_calls[0].function.name
+                if discussion and name != "search_knowledge":
+                    logger.warning("discussion mode blocked tool call: %s", name)
+                    if on_event is not None:
+                        on_event(
+                            self._tool_status_event(
+                                name,
+                                "end",
+                                {"status": "error", "message": "只读讨论模式不执行工具"},
+                            )
+                        )
+                    force_answer = True
+                    messages = messages + [
+                        self._tool_message_dict(message, tool_calls[0]),
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_calls[0].id,
+                            "content": DISCUSSION_BLOCK_NOTE,
+                        },
+                        {
+                            "role": "user",
+                            "content": DISCUSSION_BLOCK_NOTE,
+                        },
+                    ]
+                    continue
                 signature = self._tool_signature(tool_calls[0])
                 if signature in seen_signatures:
                     # 同一工具与参数已执行过：结果已在上下文中，不再执行副作用，强制收口。
@@ -376,6 +423,13 @@ class AgentRuntime:
                     "type": dispatched.get("type", "general_response"),
                     "message": "工具已执行，但后续回复生成失败；请勿直接重复执行，先检查已有结果。",
                     "results": dispatched.get("results", {}),
+                }
+            if discussion:
+                logger.warning("discussion tool-calling failed: %s", e)
+                return {
+                    "status": "error",
+                    "type": "general_response",
+                    "message": "只读讨论暂时不可用；请稍后重试。",
                 }
             logger.warning("tool-calling failed, fallback to legacy workflow: %s", e)
             return self._legacy_fallback(user_input, context)
@@ -945,8 +999,11 @@ class AgentRuntime:
         context: dict[str, Any],
         hint: dict[str, Any] | None = None,
         research_context: str | None = None,
+        discussion: bool = False,
     ) -> list[dict[str, Any]]:
         system = build_system_prompt()
+        if discussion:
+            system += DISCUSSION_SYSTEM_NOTE
         if hint and hint.get("modality") and hint["modality"] != "general":
             lines = [
                 "\n\n## 任务路由提示（本地关键词分类，仅供参考）",

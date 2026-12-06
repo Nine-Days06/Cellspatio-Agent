@@ -300,6 +300,19 @@ def test_legacy_mode_field_no_longer_selects_a_strict_path(client):
     assert SessionStore().get_messages(sid)[-1]["results"]["chat_mode"] == "chat"
 
 
+def test_discussion_flag_reaches_runtime(client):
+    sid = _new_session(client)
+    runtime = FakeRuntime()
+    client.app.state.agent.agent_runtime = runtime
+
+    response, _ = _stream_body(
+        client, {"session_id": sid, "prompt": "比较候选方法", "discussion": True}
+    )
+
+    assert response.status_code == 200
+    assert runtime.calls[0]["discussion"] is True
+
+
 def test_stream_returns_evidence_package(client, monkeypatch):
     """普通对话按需检索后返回知识证据包。"""
     sid = _new_session(client)
@@ -595,8 +608,21 @@ class _GatedRuntime:
         self.release = release
         self.calls: list[dict[str, Any]] = []
 
-    def execute(self, user_input, context=None, on_event=None, research_context=None):
-        self.calls.append({"user_input": user_input, "context": context})
+    def execute(
+        self,
+        user_input,
+        context=None,
+        on_event=None,
+        research_context=None,
+        discussion: bool = False,
+    ):
+        self.calls.append(
+            {
+                "user_input": user_input,
+                "context": context,
+                "discussion": discussion,
+            }
+        )
         if on_event is not None and not on_event({"type": "delta", "text": "半截"}):
             return {"status": "aborted", "type": "general_response", "message": "已中断"}
         self.started.set()

@@ -52,6 +52,7 @@ class ChatRequest(BaseModel):
     session_id: str
     prompt: str
     research_context: ResearchContextSelection | None = None
+    discussion: bool = False
     submission_id: str | None = Field(default=None, max_length=128)
 
 
@@ -84,7 +85,9 @@ async def chat(body: ChatRequest, request: Request, store: StoreDep) -> Streamin
     except ResearchContextInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    request_key = hashlib.sha256(f"{body.prompt}\x00{research_text or ''}".encode()).hexdigest()
+    request_key = hashlib.sha256(
+        f"{body.prompt}\x00{research_text or ''}\x00{int(body.discussion)}".encode()
+    ).hexdigest()
     if body.submission_id:
         existing = turn_registry.find(body.session_id, body.submission_id)
         if existing is not None:
@@ -128,6 +131,7 @@ async def chat(body: ChatRequest, request: Request, store: StoreDep) -> Streamin
                         emit_recording,
                         before_done=_auto_name(agent),
                         research_context=research_text,
+                        discussion=body.discussion,
                     )
                 except Exception as exc:  # 任何失败都要变成 error 事件
                     logger.exception("chat run_turn failed")  # except 块内自动带 traceback

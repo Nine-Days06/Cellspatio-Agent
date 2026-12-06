@@ -185,12 +185,20 @@ class FakeRuntime:
         }
         self.calls: list[dict[str, Any]] = []
 
-    def execute(self, user_input, context=None, on_event=None, research_context=None):
+    def execute(
+        self,
+        user_input,
+        context=None,
+        on_event=None,
+        research_context=None,
+        discussion: bool = False,
+    ):
         self.calls.append(
             {
                 "user_input": user_input,
                 "context": context,
                 "research_context": research_context,
+                "discussion": discussion,
             }
         )
         if on_event is not None:

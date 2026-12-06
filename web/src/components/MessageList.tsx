@@ -44,7 +44,7 @@ export interface MessageListProps {
   onToggleReasoning?: () => void
   onRetry?: () => void
   onQcRecorded?: () => void
-  onStarter?: (prompt: string) => void
+  onStarter?: (prompt: string, discussion?: boolean) => void
   /** 选中证据片段；与右侧检查器共用。 */
   onSelectEvidence?: (messageId: number, evidenceId: string) => void
   /** 片段滚入视口；检查器跟随正文。 */
@@ -281,16 +281,16 @@ export function MessageList({
             <p className="mt-4 max-w-xl leading-7 text-muted-foreground">把样本背景、数据与目标放在一起。先理解证据，再决定下一步分析。</p>
             {onStarter && <div className="mt-8 divide-y divide-border border-y border-border">
               {[
-                { icon: FlaskConical, label: '检查单细胞数据', detail: '从输入文件、样本背景和 QC 开始', prompt: '我有一份人类单细胞 10x 数据，请先帮我确认输入格式和 QC 需要的样本背景。' },
-                { icon: BookOpen, label: '查阅文献证据', detail: '比较方法、适用条件与证据限制', prompt: 'scRNA-seq 与 snRNA-seq 有什么区别？各自适用于哪些样本？' },
-                { icon: Scan, label: '规划空间组学分析', detail: '说明技术平台、组织和研究问题', prompt: '我想分析人类空间转录组数据，需要先提供哪些平台、组织和研究背景信息？' },
-              ].map((item) => <button key={item.label} type="button" onClick={() => onStarter(item.prompt)} className="starter-row flex w-full items-center gap-4 py-4 text-left hover:bg-accent/40">
+                { icon: FlaskConical, label: '明确研究问题', detail: '把想法整理成可检验的比较目标', prompt: '我想先明确要回答的研究问题，请帮我把想法整理成可检验的比较目标。', discussion: false },
+                { icon: BookOpen, label: '讨论分析方法', detail: '比较适用条件、前提与限制', prompt: '我想了解这类问题的候选分析方法，以及各自需要满足的前提和限制。', discussion: true },
+                { icon: Scan, label: '查阅文献依据', detail: '核对来源、适用条件与分歧', prompt: '我想核对相关分析方法的文献依据，请给出可追溯的来源和适用条件。', discussion: false },
+              ].map((item) => <button key={item.label} type="button" onClick={() => onStarter(item.prompt, item.discussion)} className="starter-row flex w-full items-center gap-4 py-4 text-left hover:bg-accent/40">
                 <item.icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
                 <span className="min-w-0 flex-1"><span className="block font-medium">{item.label}</span><span className="mt-1 block text-sm text-muted-foreground">{item.detail}</span></span>
                 <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               </button>)}
             </div>}
-            <p className="mt-6 max-w-xl text-xs leading-6 text-muted-foreground">{onStarter && '点击提示只填入问题，不会发送。'}分析执行需要明确授权；保存选择不等于执行，也不代表科学认可。</p>
+            <p className="mt-6 max-w-xl text-xs leading-6 text-muted-foreground">{onStarter && '点击提示只填入可编辑草稿，不会发送。'}分析执行需要明确授权；保存选择不等于执行，也不代表科学认可。</p>
           </section>
         )}
         {bubbles}

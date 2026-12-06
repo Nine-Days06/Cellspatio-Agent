@@ -458,12 +458,40 @@ describe('ChatPage 输入区：键位 / 停止 / 错误提示（约束 3）', ()
 
   it('起步提示填入问题并聚焦，不自动发送或创建会话', async () => {
     await renderReady(nextSid(), { messages: [] })
-    fireEvent.click(screen.getByRole('button', { name: /查阅文献证据/ }))
+    fireEvent.click(screen.getByRole('button', { name: /讨论分析方法/ }))
     const box = screen.getByRole('textbox', { name: '输入你的问题' })
-    expect(box).toHaveValue('scRNA-seq 与 snRNA-seq 有什么区别？各自适用于哪些样本？')
+    expect(box).toHaveValue('我想了解这类问题的候选分析方法，以及各自需要满足的前提和限制。')
     expect(box).toHaveFocus()
+    expect(screen.getByRole('button', { name: '只读方法讨论' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: /明确研究问题/ }))
+    expect(screen.getByRole('button', { name: '只读方法讨论' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
     expect(streamChatMock).not.toHaveBeenCalled()
     expect(createSessionMock).not.toHaveBeenCalled()
+  })
+
+  it('开启只读方法讨论后发送带 discussion 标记', async () => {
+    const sid = nextSid()
+    await renderReady(sid)
+    const toggle = screen.getByRole('button', { name: '只读方法讨论' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+    const box = screen.getByLabelText('输入你的问题')
+    fireEvent.change(box, { target: { value: '比较候选方法的前提' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+
+    await waitFor(() => expect(streamChatMock).toHaveBeenCalled())
+    expect(streamChatMock.mock.calls.at(-1)?.[0]).toMatchObject({
+      sessionId: sid,
+      discussion: true,
+    })
   })
 
   it('输入区随内容增高但限制高度，清空后缩回', async () => {
@@ -697,6 +725,7 @@ describe('ChatPage 约束落点（1/2）', () => {
 
     await waitFor(() => expect(streamChatMock).toHaveBeenCalled())
     expect(streamChatMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('mode')
+    expect(streamChatMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('discussion')
   })
 
   it('重试重发最后一条用户消息，不再携带模式', async () => {

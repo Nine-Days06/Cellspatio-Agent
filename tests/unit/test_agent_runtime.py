@@ -850,6 +850,61 @@ def test_router_hint_injected_into_system_prompt():
     assert "DEG 分析建议先做质控" in messages[0]["content"]
 
 
+def test_discussion_blocks_execution_tools(monkeypatch):
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search_knowledge")
+    llm = FakeLLM(
+        [
+            _tool_call_response(
+                "run_analysis",
+                {"analysis_type": "differential_expression", "question": "做差异"},
+            ),
+            _text_response("只读讨论回答"),
+        ]
+    )
+    runtime, wm = _make_runtime(llm, FakeWM({}))
+
+    result = runtime.execute("比较两组差异", discussion=True)
+
+    assert result["message"] == "只读讨论回答"
+    assert wm.calls == []
+    assert [schema["function"]["name"] for schema in llm.calls[0]["tools"]] == ["search_knowledge"]
+    assert llm.calls[1]["tool_choice"] == "none"
+    assert "只读方法讨论" in llm.calls[0]["messages"][0]["content"]
+    assert [message["role"] for message in llm.calls[1]["messages"][-3:]] == [
+        "assistant",
+        "tool",
+        "user",
+    ]
+
+
+def test_discussion_llm_exception_does_not_fall_back():
+    class BoomLLM:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kwargs):
+                    raise RuntimeError("api down")
+
+    runtime, wm = _make_runtime(BoomLLM())
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert wm.fallback_calls == []
+    assert result["status"] == "error"
+    assert "只读讨论暂时不可用" in result["message"]
+
+
+def test_discussion_without_llm_does_not_fall_back():
+    from src.control.agent_runtime import AgentRuntime
+
+    runtime = AgentRuntime(llm_client=None, model="fake", workflow_manager=FakeWM({}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["status"] == "error"
+    assert "只读讨论模式不可用" in result["message"]
+
+
 def test_router_none_keeps_system_prompt_unchanged():
     """router=None 时 system prompt 与原状一致（无路由段）。"""
     from src.control.agent_runtime import AgentRuntime

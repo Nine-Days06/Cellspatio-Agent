@@ -118,6 +118,7 @@ interface ChatState {
     prompt: string,
     researchContext?: ResearchContextSelection,
     submissionId?: string,
+    discussion?: boolean,
   ) => Promise<void>
   /** 上一次提交身份；重试沿用它，服务端据此识别为同一回合 */
   lastSubmissionId: string | null
@@ -537,7 +538,7 @@ export function createChatStore() {
         activePartialId = partial.id
       },
 
-      async send(prompt, researchContext, reuseSubmissionId) {
+      async send(prompt, researchContext, reuseSubmissionId, discussion) {
         const { sessionId, busy } = get()
         if (busy || !sessionId) return
 
@@ -565,6 +566,7 @@ export function createChatStore() {
             prompt,
             researchContext,
             submissionId,
+          ...(discussion ? { discussion } : {}),
             signal: controller.signal,
             onTurnId: (turnId) => {
               if (!isCurrent()) return
