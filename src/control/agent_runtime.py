@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal
 
 import openai
+from markdown_it import MarkdownIt
 
 from src.config import env_int
 from src.control.tools import (
@@ -51,15 +52,26 @@ KNOWLEDGE_DISABLED = "knowledge_disabled"
 KNOWLEDGE_UNCONFIGURED = "knowledge_unconfigured"
 INSUFFICIENT_EVIDENCE = "insufficient_evidence"
 CITATION_INVALID = "citation_invalid"
+ANSWER_INCOMPLETE = "answer_incomplete"
 CITATION_INVALID_MESSAGE = (
     "已检索到证据，但回答未通过引用校验。请展开证据面板查看本轮证据，然后重试。"
 )
+ANSWER_INCOMPLETE_MESSAGE = "模型输出达到长度上限，回答未完成。请重试。"
 UNAVAILABLE_MESSAGE = "知识检索服务暂时不可用，请稍后重试。"
 KNOWLEDGE_DISABLED_MESSAGE = "知识库已禁用，请在配置中启用检索后端后重试。"
 KNOWLEDGE_UNCONFIGURED_MESSAGE = "知识库未配置，请先配置检索后端后重试。"
 CITATION_RETRY_NOTE = (
-    "上一版回答未通过引用校验：至少引用一条本轮真实存在的 [E#] 编号，"
-    "且不得出现不存在的编号；只使用对话中已返回的证据，不要再次调用工具。"
+    "上一版回答未通过引用校验：至少引用一条本轮工具实际回传的有效编号，"
+    "且不得出现不存在的编号；只使用对话中已返回且能支撑对应判断的证据，"
+    "不要再次调用工具。"
+)
+DISCUSSION_CITATION_RETRY_NOTE = (
+    "上一版方法讨论回答未通过引用校验。若本轮回传证据足以回答用户问题，"
+    "每个关键判断必须引用实际送达且能支撑该判断的编号，且不得出现不存在的编号。"
+    "若证据不足，或只能描述检索覆盖、解释召回材料与问题无关，"
+    "不得用模型自身知识补写方法结论，也不得登记任何支持论断；"
+    "正文只说明证据不足，并在末尾 claims JSON 围栏写 []，无需引用。"
+    "描述召回或解释其无关不是对用户问题的回答。不要再次调用工具。"
 )
 DISCUSSION_SYSTEM_NOTE = (
     "\n\n## 本轮模式：只读方法讨论\n"
@@ -72,11 +84,18 @@ DISCUSSION_SYSTEM_NOTE = (
     "并解释理由。\n"
     "- 细胞数和技术重复不是独立样本数；同一文献命中数量不代表推荐强度。单组无独立重复、"
     "只有技术重复、或分组与批次完全混杂时，明确说明能支持与不能支持的推断。\n"
-    "- 每个关键方法判断都要用本轮检索到的 [E#] 支撑，并区分文献事实、对当前设计的推断、"
+    "- 每个关键方法判断都要用本轮实际检索编号支撑，正文写成带方括号的具体编号；"
+    "[E#] 只是格式说明，不能原样写入回答。区分文献事实、对当前设计的推断、"
     "仍待核对的信息；来源有分歧时说明各自条件。\n"
+    "- 回答末尾只写一个 ```claims JSON 围栏，列出确有证据支撑的论断。每项写 "
+    "`text` 和 `evidence_ids`，且编号只使用本轮检索实际回传并在正文引用的具体编号；"
+    "证据只支持部分判断时，只声明该部分并指出缺项。"
+    "描述召回或解释其无关不是对用户问题的回答，也不能登记为支持论断；"
+    "仅能提供这类覆盖说明或没有可用证据时，正文只说明不足，不要用自身知识补写方法结论，"
+    "并在 claims 写 []，无需引用。\n"
     "- 用户补充或修正独立样本数、配对、分组或数据形态后，先重述变更后的事实，再给出更新"
     "建议，并说明哪项事实改变了判断；不要沿用已被修正的旧事实。\n"
-    "- 回答中明确区分本会话已明确的事实、模型推断和仍需用户核对的信息。历史轮次的 [E#] "
+    "- 回答中明确区分本会话已明确的事实、模型推断和仍需用户核对的信息。历史轮次编号 "
     "只属于那一轮，不追改也不在新回答中复用；本轮引用只使用本轮检索返回的编号。\n"
     "- 讨论、选用作依据和批准执行是三个动作；用户赞同建议也不等于选用或批准，不生成"
     "执行确认卡，也不产生分析运行或科学复核事实。\n"
@@ -151,6 +170,7 @@ PUBLIC_DISCUSSION_QUERY_TERMS = (
 PUBLIC_DISCUSSION_QUERY_MAX_CHARS = 300
 _CITATION_RE = re.compile(r"\[(E\d+)\]")
 _CLAIMS_BLOCK_RE = re.compile(r"\n?```claims\s*(.*?)\s*```", re.DOTALL)
+_MARKDOWN = MarkdownIt("commonmark")
 PUBLIC_EVIDENCE_FIELDS = (
     "evidence_id",
     "title",
@@ -333,7 +353,8 @@ class AgentRuntime:
         on_event 为 None 时与改造前逐字节等价（create 不带 stream 键）。
         非 None 时走流式：逐 chunk 推 delta / tool_status；回调返回 False 视为
         客户端已断开，在下一个检查点（delta 之后、dispatch 之前）安全中止。
-        ``discussion=True`` 时仅开放 search_knowledge，模型跳过工具时补一次检索。
+        ``discussion=True`` 时仅开放 search_knowledge，从入口缓冲正文，模型跳过工具时
+        补一次检索。
 
         循环不设固定轮数，以下任一条件收口：模型给出最终回答、人工终态、
         连续/重复的工具调用、工具结果累计预算用尽、客户端中止。
@@ -366,8 +387,8 @@ class AgentRuntime:
             schemas = [
                 schema for schema in schemas if schema["function"]["name"] == "search_knowledge"
             ]
-        # 只有本轮已经检索过，最终回答才缓冲到校验后；未检索的普通对话保持逐字流式。
-        buffering = False
+        # 讨论模式的所有候选正文都必须经过完整性/引用校验；普通对话未检索时保持逐字流式。
+        buffering = discussion
         dispatched: dict[str, Any] | None = None
         reasoning_seen = False
         result_limit_chars = env_int("AGENT_TOOL_RESULT_MAX_CHARS", DEFAULT_TOOL_RESULT_MAX_CHARS)
@@ -394,10 +415,18 @@ class AgentRuntime:
                         tool_choice="none" if force_answer else "auto",
                         **self._effort_kwargs(),
                     )
-                    message = response.choices[0].message
+                    choice = response.choices[0]
+                    message = choice.message
                     tool_calls = getattr(message, "tool_calls", None)
+                    finish_reason = getattr(choice, "finish_reason", None)
                 else:
-                    message, tool_calls, aborted, round_reasoning = self._stream_round(
+                    (
+                        message,
+                        tool_calls,
+                        aborted,
+                        round_reasoning,
+                        finish_reason,
+                    ) = self._stream_round(
                         messages,
                         on_event,
                         has_prior_reasoning=reasoning_seen,
@@ -494,6 +523,8 @@ class AgentRuntime:
                         buffered=buffering,
                         artifacts=artifacts,
                         paging=trace.paging(),
+                        discussion=discussion,
+                        finish_reason=finish_reason,
                     )
 
                 if force_answer:
@@ -656,14 +687,40 @@ class AgentRuntime:
         buffered: bool,
         artifacts: dict[str, Any],
         paging: dict[str, Any],
+        discussion: bool,
+        finish_reason: str | None,
     ) -> dict[str, Any]:
-        """对用过检索的答案做三态收口，并在需要时缓冲后统一发射正文。
+        """对最终答案做完整性/引用收口，并在缓冲模式下统一发射选中的正文。
 
         ``artifacts`` 是本轮非检索工具累积的结果包；最终回答不能因为它们
         来自模型而被丢弃。
         """
         merged = dict(artifacts)
         claims: list[dict[str, Any]] = []
+
+        def evidence_terminal(
+            outcome: str,
+            message: str,
+            status: str = "error",
+        ) -> dict[str, Any]:
+            """保留证据和分页，构造清空引用与论断的终态。"""
+            merged["knowledge_evidence"] = self._knowledge_package(
+                outcome,
+                evidence,
+                sources,
+                "",
+                [],
+                paging=paging,
+            )
+            result = {
+                "status": status,
+                "type": "general_response",
+                "outcome": outcome,
+                "message": message,
+                "results": merged,
+            }
+            return self._emit_buffered(result, on_event, buffered)
+
         if searched and not evidence and not sources:
             if unavailable:
                 merged["knowledge_evidence"] = self._knowledge_package(
@@ -693,31 +750,66 @@ class AgentRuntime:
                 }
             return self._emit_buffered(result, on_event, buffered)
 
+        if discussion and finish_reason == "length":
+            return evidence_terminal(ANSWER_INCOMPLETE, ANSWER_INCOMPLETE_MESSAGE)
+
         if searched:
             valid_ids = {str(item.get("evidence_id")) for item in evidence}
-            content, claims = self._extract_claims(content, valid_ids)
+            strict_claims = discussion and bool(evidence)
+            content, claims, claims_state = self._extract_claims(
+                content, valid_ids, strict_shapes=strict_claims
+            )
             if evidence and not self._citations_valid(content, valid_ids):
-                retried = self._retry_citation_answer(messages, content)
-                retried_content, retried_claims = self._extract_claims(retried, valid_ids)
+                if discussion and claims_state == "empty":
+                    return evidence_terminal(
+                        INSUFFICIENT_EVIDENCE,
+                        "检索到的证据没有足以支撑回答的论断；请补充或更正文献证据后重试。",
+                        status="success",
+                    )
+                retried, retry_finish_reason = self._retry_citation_answer(
+                    messages, content, valid_ids, discussion=discussion
+                )
+                if discussion and retry_finish_reason == "length":
+                    return evidence_terminal(ANSWER_INCOMPLETE, ANSWER_INCOMPLETE_MESSAGE)
+                retried_content, retried_claims, retried_claims_state = self._extract_claims(
+                    retried, valid_ids, strict_shapes=strict_claims
+                )
                 if self._citations_valid(retried_content, valid_ids):
                     content, claims = retried_content, retried_claims
+                    claims_state = retried_claims_state
                 else:
-                    merged["knowledge_evidence"] = self._knowledge_package(
+                    if discussion and retried_claims_state == "empty":
+                        return evidence_terminal(
+                            INSUFFICIENT_EVIDENCE,
+                            "检索到的证据没有足以支撑回答的论断；请补充或更正文献证据后重试。",
+                            status="success",
+                        )
+                    return evidence_terminal(
                         CITATION_INVALID,
-                        evidence,
-                        sources,
-                        "",
-                        [],
-                        paging=paging,
+                        CITATION_INVALID_MESSAGE,
                     )
-                    result = {
-                        "status": "error",
-                        "type": "general_response",
-                        "outcome": CITATION_INVALID,
-                        "message": CITATION_INVALID_MESSAGE,
-                        "results": merged,
-                    }
-                    return self._emit_buffered(result, on_event, buffered)
+
+            if discussion and evidence:
+                delivered_ids = set(self._returned_evidence_ids(messages))
+                cited_ids = self._visible_citation_ids(content) & set(_CITATION_RE.findall(content))
+                supported_claims: list[dict[str, str | list[str]]] = []
+                for claim in claims:
+                    supported_ids = [
+                        evidence_id
+                        for evidence_id in claim["evidence_ids"]
+                        if evidence_id in delivered_ids and evidence_id in cited_ids
+                    ]
+                    if supported_ids:
+                        supported_claims.append(
+                            {"text": claim["text"], "evidence_ids": supported_ids}
+                        )
+                claims = supported_claims
+                if claims_state != "valid" or not claims:
+                    return evidence_terminal(
+                        INSUFFICIENT_EVIDENCE,
+                        "检索到的证据没有足以支撑回答的论断；请补充或更正文献证据后重试。",
+                        status="success",
+                    )
 
         result = {
             "status": "success",
@@ -792,32 +884,78 @@ class AgentRuntime:
             artifacts["run_id"] = result["run_id"]
 
     @staticmethod
-    def _extract_claims(content: str, valid_ids: set[str]) -> tuple[str, list[dict[str, Any]]]:
-        """剥离可选的 ```claims 块；只保留有效引用且显式给出的论断。"""
-        match = _CLAIMS_BLOCK_RE.search(content)
-        if not match:
-            return content, []
-        clean = (content[: match.start()] + content[match.end() :]).strip()
+    def _extract_claims(
+        content: str,
+        valid_ids: set[str],
+        *,
+        strict_shapes: bool = False,
+    ) -> tuple[str, list[dict[str, str | list[str]]], str]:
+        """剥离 claims 块，返回清洗正文、有效论断和缺失/空/有效状态。"""
+        if strict_shapes:
+            claim_tokens = [
+                token
+                for token in _MARKDOWN.parse(content)
+                if token.type == "fence" and token.level == 0 and token.info.strip() == "claims"
+            ]
+            if not claim_tokens:
+                return content, [], "missing"
+            lines = re.split(r"\r\n|\r|\n", content)
+            first_start = min(token.map[0] for token in claim_tokens)
+            if len(claim_tokens) != 1:
+                clean = "\n".join(lines[:first_start]).strip()
+                return clean, [], "invalid"
+            token = claim_tokens[0]
+            start, end = token.map
+            opening = lines[start]
+            closing = lines[end - 1] if end > start + 1 else ""
+            closed = re.fullmatch(r"`{3,}[ \t]*", closing) is not None
+            at_end = all(not line.strip() for line in lines[end:])
+            if (
+                token.markup != "```"
+                or not re.fullmatch(r"```claims[ \t]*", opening)
+                or not (closed and at_end)
+            ):
+                clean = "\n".join(lines[:start]).strip()
+                return clean, [], "invalid"
+            clean = "\n".join(lines[:start]).strip()
+            payload = token.content
+        else:
+            match = _CLAIMS_BLOCK_RE.search(content)
+            if match is None:
+                return content, [], "missing"
+            clean = (content[: match.start()] + content[match.end() :]).strip()
+            payload = match.group(1)
         try:
-            raw = json.loads(match.group(1))
+            raw = json.loads(payload)
         except json.JSONDecodeError as exc:
             logger.warning("invalid claims block ignored: %s", exc)
-            return clean, []
+            return clean, [], "invalid"
         if not isinstance(raw, list):
-            return clean, []
-        claims: list[dict[str, Any]] = []
+            return clean, [], "invalid"
+        if not raw:
+            return clean, [], "empty"
+        claims: list[dict[str, str | list[str]]] = []
         for item in raw[:20]:
             if not isinstance(item, dict):
                 continue
-            text = str(item.get("text") or "").strip()
+            text = item.get("text")
+            evidence_ids = item.get("evidence_ids")
+            if strict_shapes:
+                if (
+                    not isinstance(text, str)
+                    or not text.strip()
+                    or not isinstance(evidence_ids, list)
+                ):
+                    continue
+            elif not isinstance(evidence_ids, (list, dict)):
+                continue
+            text = str(text or "").strip()
             ids = [
-                str(evidence_id)
-                for evidence_id in item.get("evidence_ids") or []
-                if str(evidence_id) in valid_ids
+                str(evidence_id) for evidence_id in evidence_ids if str(evidence_id) in valid_ids
             ]
             if text and ids:
                 claims.append({"text": text, "evidence_ids": list(dict.fromkeys(ids))})
-        return clean, claims
+        return clean, claims, "valid" if claims else "invalid"
 
     @staticmethod
     def _emit_buffered(
@@ -837,20 +975,68 @@ class AgentRuntime:
         cited = set(_CITATION_RE.findall(content))
         return bool(cited) and cited <= valid_ids
 
-    def _retry_citation_answer(self, messages: list[dict[str, Any]], invalid: str) -> str:
-        """引用校验失败后，基于同一批证据要求模型重写一次（禁用工具）。"""
+    @staticmethod
+    def _visible_citation_ids(content: str) -> set[str]:
+        """按各 Markdown inline 块提取可见 E 编号，并与原文编号取交集。"""
+        visible_ids: set[str] = set()
+        for token in _MARKDOWN.parse(content):
+            if token.type != "inline":
+                continue
+            visible_text: list[str] = []
+            linked_text: list[str] | None = None
+            for child in token.children or []:
+                if child.type == "link_open":
+                    linked_text = []
+                elif child.type == "link_close":
+                    if linked_text is not None:
+                        label = "".join(linked_text).strip()
+                        if _CITATION_RE.fullmatch(f"[{label}]"):
+                            visible_ids.add(label)
+                    linked_text = None
+                elif child.type in {"softbreak", "hardbreak", "image"}:
+                    visible_text.append("\n")
+                    if linked_text is not None:
+                        linked_text.append("\n")
+                elif child.type in {"text", "code_inline"}:
+                    visible_text.append(child.content)
+                    if linked_text is not None:
+                        linked_text.append(child.content)
+            visible_ids.update(_CITATION_RE.findall("".join(visible_text)))
+        return visible_ids & set(_CITATION_RE.findall(content))
+
+    def _retry_citation_answer(
+        self,
+        messages: list[dict[str, Any]],
+        invalid: str,
+        valid_ids: set[str],
+        *,
+        discussion: bool = False,
+    ) -> tuple[str, str | None]:
+        """引用校验失败后，基于同一批证据要求模型按模式重写一次。"""
+        example = self._returned_evidence_example(messages, valid_ids)
+        note = DISCUSSION_CITATION_RETRY_NOTE if discussion else CITATION_RETRY_NOTE
+        if example:
+            note += (
+                f"有证据支撑时可以使用实际编号，例如 [{example}]。"
+                if discussion
+                else f"例如使用 [{example}]。"
+            )
         try:
             response = self.llm_client.chat.completions.create(
                 model=self.model,
                 messages=messages
                 + [
                     {"role": "assistant", "content": invalid},
-                    {"role": "user", "content": CITATION_RETRY_NOTE},
+                    {"role": "user", "content": note},
                 ],
                 temperature=0,
                 **self._effort_kwargs(),
             )
-            return response.choices[0].message.content or ""
+            choice = response.choices[0]
+            return (
+                choice.message.content or "",
+                getattr(choice, "finish_reason", None),
+            )
         except (
             openai.APIError,
             AttributeError,
@@ -860,7 +1046,48 @@ class AgentRuntime:
             ValueError,
         ) as exc:
             logger.warning("citation retry failed: %s: %s", type(exc).__name__, exc)
-            return ""
+            return "", None
+
+    @staticmethod
+    def _returned_evidence_example(messages: list[dict[str, Any]], valid_ids: set[str]) -> str:
+        """从实际回灌的工具 JSON 中取最近一个仍有效的证据编号。"""
+        for message in reversed(messages):
+            for evidence_id in AgentRuntime._tool_message_evidence_ids(message):
+                if evidence_id in valid_ids:
+                    return evidence_id
+        return ""
+
+    @staticmethod
+    def _returned_evidence_ids(messages: list[dict[str, Any]]) -> list[str]:
+        """按消息顺序返回实际回灌工具 JSON 中出现的全部证据编号。"""
+        evidence_ids: list[str] = []
+        for message in messages:
+            evidence_ids.extend(AgentRuntime._tool_message_evidence_ids(message))
+        return list(dict.fromkeys(evidence_ids))
+
+    @staticmethod
+    def _tool_message_evidence_ids(message: dict[str, Any]) -> list[str]:
+        """从单条 tool 消息的 JSON 内容中提取合法形状的证据编号。"""
+        if message.get("role") != "tool":
+            return []
+        content = message.get("content")
+        if not isinstance(content, str):
+            return []
+        try:
+            payload = json.loads(content)
+        except (json.JSONDecodeError, TypeError):
+            return []
+        evidence = payload.get("evidence") if isinstance(payload, dict) else None
+        if not isinstance(evidence, list):
+            return []
+        evidence_ids: list[str] = []
+        for item in evidence:
+            if not isinstance(item, dict):
+                continue
+            evidence_id = item.get("evidence_id")
+            if isinstance(evidence_id, str) and evidence_id:
+                evidence_ids.append(evidence_id)
+        return evidence_ids
 
     def _stream_round(
         self,
@@ -871,12 +1098,13 @@ class AgentRuntime:
         tool_choice: str = "auto",
         tools: list[dict[str, Any]],
         collect_only: bool = False,
-    ) -> tuple[Any, list | None, bool, bool]:
+    ) -> tuple[Any, list | None, bool, bool, str | None]:
         """流式跑一轮 LLM 调用。
 
-        返回 (message, tool_calls, aborted, reasoning_emitted)：message 为
+        返回 (message, tool_calls, aborted, reasoning_emitted, finish_reason)：message 为
         SimpleNamespace(content=..., tool_calls=[...])，形状与 SDK 非流式返回一致，
         可直接喂给既有 _dispatch / _tool_message_dict；aborted=True 时调用方须立即返回。
+        finish_reason 为流中最后一个非空结束原因，缺失时为 None。
 
         第四项表示本轮是否产生过思考增量；``has_prior_reasoning`` 为真时，
         本轮首段思考前插入轻量分隔，让多轮工具调用之间的思考按顺序可辨。
@@ -897,23 +1125,28 @@ class AgentRuntime:
         slots: dict[int, dict[str, Any]] = {}
         current_slot: int | None = None  # 追踪当前正在累积的槽位（用于无 index 的 chunk）
         reasoning_emitted = False
+        finish_reason: str | None = None
         for chunk in stream:
             choices = getattr(chunk, "choices", None) or []
             if not choices:
                 continue  # usage-only chunk
-            delta = choices[0].delta
+            choice = choices[0]
+            chunk_finish_reason = getattr(choice, "finish_reason", None)
+            if chunk_finish_reason is not None:
+                finish_reason = str(chunk_finish_reason)
+            delta = choice.delta
             reasoning_piece, piece = split_delta(delta)
             if reasoning_piece:
                 text = reasoning_piece
                 if has_prior_reasoning and not reasoning_emitted:
                     text = f"\n\n{text}"
                 if not on_event({"type": "delta", "text": text, "source": "reasoning"}):
-                    return None, None, True, reasoning_emitted
+                    return None, None, True, reasoning_emitted, finish_reason
                 reasoning_emitted = True
             if piece:
                 content_parts.append(piece)
                 if not collect_only and not on_event({"type": "delta", "text": piece}):
-                    return None, None, True, reasoning_emitted
+                    return None, None, True, reasoning_emitted, finish_reason
             for call in getattr(delta, "tool_calls", None) or []:
                 # 防御性处理 index：OpenAI/Zhipu 兼容协议保证 tool_call chunk 恒带 index，
                 # 但为兼容潜在异常 SDK，若缺失则沿用当前槽位，无当前槽则归入槽 0。
@@ -948,7 +1181,7 @@ class AgentRuntime:
             content="".join(content_parts),
             tool_calls=tool_calls or None,
         )
-        return message, tool_calls or None, False, reasoning_emitted
+        return message, tool_calls or None, False, reasoning_emitted, finish_reason
 
     @staticmethod
     def _tool_signature(tool_call: Any) -> str:

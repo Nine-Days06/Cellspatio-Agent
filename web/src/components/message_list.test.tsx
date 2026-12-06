@@ -40,6 +40,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   window.matchMedia = originalMatchMedia
   HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+  delete window.__TAURI__
 })
 
 describe('空内容兜底（约束 1）', () => {
@@ -193,6 +194,55 @@ describe('空内容兜底（约束 1）', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('知识回答保存入口', () => {
+  it('空库证据不足的非空提示不显示保存入口', () => {
+    window.__TAURI__ = { core: { invoke: vi.fn() } }
+    render(
+      <MessageList
+        {...baseProps}
+        messages={[
+          msg({ id: 1, role: 'user', content: '这个问题有证据吗？' }),
+          msg({
+            id: 2,
+            seq: 2,
+            content: '证据不足',
+            results: {
+              knowledge_evidence: {
+                outcome: 'insufficient_evidence',
+                evidence: [],
+                sources: [],
+                citations: [],
+                claims: [],
+              },
+            },
+          }),
+        ]}
+        projectId="p1"
+      />,
+    )
+
+    expect(screen.getByText('证据不足')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存到本地知识库' })).toBeNull()
+  })
+
+  it('普通答复仍显示保存入口', () => {
+    window.__TAURI__ = { core: { invoke: vi.fn() } }
+    render(
+      <MessageList
+        {...baseProps}
+        messages={[
+          msg({ id: 1, role: 'user', content: '普通问题' }),
+          msg({ id: 2, seq: 2, content: '普通答复' }),
+        ]}
+        projectId="p1"
+      />,
+    )
+
+    expect(screen.getByText('普通答复')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '保存到本地知识库' })).toBeInTheDocument()
   })
 })
 

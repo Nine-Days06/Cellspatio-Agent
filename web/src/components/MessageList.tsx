@@ -206,7 +206,9 @@ export function MessageList({
                 onEvidenceInView={onEvidenceInView}
               />
             )}
-            {(!knowledge || knowledgeEmpty) && !empty && (
+            {(!knowledge ||
+              (knowledgeEmpty && knowledge.outcome !== 'insufficient_evidence')) &&
+              !empty && (
               <SaveAnswerButton
                 question={question}
                 answer={message.content}

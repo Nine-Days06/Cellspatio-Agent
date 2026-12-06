@@ -283,6 +283,7 @@ export type ChatKnowledgeOutcome =
   | 'insufficient_evidence'
   | 'knowledge_unavailable'
   | 'citation_invalid'
+  | 'answer_incomplete'
 
 export interface ChatKnowledgeEvidence {
   evidence_id: string
