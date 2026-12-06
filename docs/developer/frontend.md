@@ -14,10 +14,10 @@
 | `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；由工作台挂载，可跳过 |
 | `web/src/components/LlmSettingsForm.tsx` | 供应商预设 + 模型 + BaseURL + API Key，测试连接与清除 Key；按供应商启用/禁用模型；桌面 Key 走凭据管理器 |
 | `web/src/components/ComposerModelPicker.tsx` | 桌面输入框工具区：跨供应商模型菜单（只列已连接且未禁用）与按模型档位的推理强度，复用 `ContextMenu` |
-| `web/src/components/ResearchContextPicker.tsx` | 输入区研究背景选择：按项目读取五个可选字段，勾选后预览实际附加文本、接收方与版本；未归类会话说明需先移动到项目；关闭、切换项目/会话或发送后清空 |
+| `web/src/components/ResearchContextPicker.tsx` | 输入区研究背景选择：按项目读取五个可选字段，勾选后预览实际附加文本、接收方与版本；未归类会话说明需先移动到项目；关闭、切换项目/会话或发送后清空；勾选未预览时拦截发送 |
 | `web/src/lib/researchContext.ts` | 研究背景五个字段的名称与顺序唯一前端清单，侧栏设置与输入区选择共用 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
-| `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话 |
+| `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；输入区含只读方法讨论开关；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话；切换会话复位讨论模式 |
 | `web/src/pages/RunsPage.tsx` | 项目运行只读页：`?project=&session=&run=` 定位运行，`?compare=1&left=&right=` 进入并排核对；展示跨会话运行索引、阶段尝试、人工复核历史与经校验产物；不执行 R、不审批、不登记 |
 | `web/src/components/RunComparison.tsx` | 并排核对两条运行：输入文件按 bytes+sha256 判定同源，仅在一致时并排参数/指标与静态诊断，执行与复核状态分两列；只读 |
 | `web/src/components/RunArtifactViewer.tsx` | 经校验产物按需打开：图片/文本预览、缺失禁用、错误提示不自动修复；运行页与对比页共用 |

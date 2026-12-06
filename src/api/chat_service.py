@@ -15,6 +15,7 @@ from src.chat_messages import (
     make_llm_summarize,
 )
 from src.control import compact
+from src.control.agent_runtime import ABORTED_RESULT
 from src.ui.confirm_protocol import STATUS_PENDING
 from src.ui.session_store import SessionStore
 
@@ -241,6 +242,10 @@ def run_turn(
     if result.get("status") == "aborted":
         # 历史统计仍读取 chat_mode；新轮次统一为普通对话。
         text = "".join(partial).strip()
+        if not text:
+            text = str(result.get("message") or "").strip()
+            if text == ABORTED_RESULT["message"]:
+                text = ""
         finalize_turn(
             store,
             session_id,

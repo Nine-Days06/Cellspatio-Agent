@@ -1243,6 +1243,25 @@ describe('ChatPage 会话列表接线', () => {
     expect(useChatStore.getState().sessionId).toBe(sidA)
   })
 
+  it('切换会话复位只读方法讨论模式', async () => {
+    const sidA = nextSid()
+    const sidB = nextSid()
+    await renderReady(sidA, {
+      sessions: [makeSummary(sidA, '甲会话'), makeSummary(sidB, '乙会话')],
+    })
+    const toggle = screen.getByRole('button', { name: '只读方法讨论' })
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: /^乙会话/ }))
+
+    await waitFor(() => expect(useChatStore.getState().sessionId).toBe(sidB))
+    expect(screen.getByRole('button', { name: '只读方法讨论' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+  })
+
   it('点击侧栏会话：切换活动会话并为新会话首次拉历史（带 restore=1）', async () => {
     const sidA = nextSid()
     const sidB = nextSid()

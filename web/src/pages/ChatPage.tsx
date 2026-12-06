@@ -316,6 +316,8 @@ export function ChatPage() {
     setEvidenceSelection(null)
     setEvidencePinned(false)
     setInspectorOpen(false)
+    setDiscussionMode(false)
+    lastSentDiscussionRef.current = false
   }, [sessionId])
 
   useEffect(() => {

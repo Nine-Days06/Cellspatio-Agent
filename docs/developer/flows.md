@@ -39,7 +39,8 @@ POST /api/chat（SSE）
   由 LightRAG 直接作答并写运行记录，仅作兼容期排障，不再新增能力。
   `query_knowledge` 已弃用，只保留一个版本供回退；删除条件：一个发布版本内经日志/用户反馈确认无 legacy 使用，按 BREAKING 流程发布。
   用过检索的轮次必须引用真实 `[E#]`；服务不可用、没有证据、引用校验失败分别
-  返回 `knowledge_unavailable` / `insufficient_evidence` / `citation_invalid`。
+  返回 `knowledge_unavailable` / `insufficient_evidence` / `citation_invalid`；
+  显式关闭与未装配分别返回 `knowledge_disabled` / `knowledge_unconfigured`。
   证据包随助手消息存于 `results.knowledge_evidence` 供刷新后展开，保存完整正文；
   `answer` 回灌完整正文；`survey`/`exhaustive` 保留节选上限。回灌模型只保留 `E#`、
   标题、年份与来源关系；超过单次上限时按整条证据删减并显式报告省略数，正文本身不截断，
@@ -48,6 +49,8 @@ POST /api/chat（SSE）
 失败只降级排序，不把检索变成失败）。下一轮历史准备只保留正文与显式论断，并清理旧消息
   里落库的证据清单与来源列表。
 - 动态脚本由生成器产生，确认后才执行；已知失败保留尝试历史，用户可明确重试。
+- 只读讨论模式仅开放 `search_knowledge`；模型跳过工具时运行器以本轮输入补一次检索，
+  远程查询只发送公开方法与设计术语。
 - 中断、成功、取消或无法核验的运行拒绝重跑；不把复制卡恢复 pending。
 - 新确认请求独立恢复并核验原运行，不依赖 GET 恢复的请求上下文。
 - 执行前持久化 running；成功事实先于后处理持久化。执行后的未知记录/消息异常保留卡片领取，
@@ -92,7 +95,8 @@ POST /api/chat
 
 检索工具与普通对话共用同一证据包和同一引用校验。检索失败报
 `knowledge_unavailable`；空结果报 `insufficient_evidence`；引用无效重试一次后报
-`citation_invalid`。旧消息里的 `chat_mode=knowledge_qa` 只用于渲染兼容，不再选择
+`citation_invalid`；显式关闭与未装配分别报 `knowledge_disabled` /
+`knowledge_unconfigured`。旧消息里的 `chat_mode=knowledge_qa` 只用于渲染兼容，不再选择
 独立链路。
 
 `search_knowledge` 按意图选择 `answer`（默认，8 条完整证据/硬上限 12）、`survey`
