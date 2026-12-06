@@ -789,6 +789,12 @@ export interface MessagesResponse {
   soft_warn: boolean
 }
 
+/** POST /api/chat/turns/{turn_id}/stop：停止意图已受理（幂等）。 */
+export interface StopTurnResponse {
+  turn_id: string
+  stopped: boolean
+}
+
 export type ConfirmAction = 'script_confirm' | 'script_cancel' | 'data_confirm'
 
 export interface ScriptConfirmRequest {

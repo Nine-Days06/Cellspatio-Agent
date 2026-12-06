@@ -71,6 +71,48 @@ it('列出字段、只预览选中项并显示接收方', async () => {
   expect(onPreview).toHaveBeenLastCalledWith(null)
 })
 
+it('勾选字段通知选择状态', async () => {
+  const onSelectionChange = vi.fn()
+  render(
+    <ResearchContextPicker
+      projectId="p1"
+      sessionId="s1"
+      onSelectionChange={onSelectionChange}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: '研究背景' }))
+  await screen.findByText('当前版本 3')
+
+  fireEvent.click(screen.getByLabelText('引用物种'))
+  expect(onSelectionChange).toHaveBeenLastCalledWith(true)
+
+  fireEvent.click(screen.getByLabelText('引用物种'))
+  expect(onSelectionChange).toHaveBeenLastCalledWith(false)
+})
+
+it('背景版本变化后清空旧预览与已删除字段', async () => {
+  const onPreview = vi.fn()
+  const { rerender } = render(
+    <ResearchContextPicker projectId="p1" sessionId="s1" onPreview={onPreview} />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: '研究背景' }))
+  await screen.findByText('当前版本 3')
+  fireEvent.click(screen.getByLabelText('引用物种'))
+  fireEvent.click(screen.getByRole('button', { name: '预览本轮引用' }))
+  await screen.findByText(/zhipu \/ glm-4.5/)
+
+  useProjectBackground.mockReturnValue({
+    data: { background: { ...background, version: 4, species: null } },
+    isFetching: false,
+    error: null,
+  })
+  rerender(<ResearchContextPicker projectId="p1" sessionId="s1" onPreview={onPreview} />)
+
+  await waitFor(() => expect(onPreview).toHaveBeenLastCalledWith(null))
+  expect(screen.queryByText(/zhipu \/ glm-4.5/)).not.toBeInTheDocument()
+  expect(screen.getByLabelText('引用物种')).not.toBeChecked()
+})
+
 it('关闭或切换会话后清空选择与预览', async () => {
   const { rerender } = render(<ResearchContextPicker projectId="p1" sessionId="s1" />)
   fireEvent.click(screen.getByRole('button', { name: '研究背景' }))

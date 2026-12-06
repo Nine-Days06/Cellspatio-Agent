@@ -301,6 +301,26 @@ def test_data_confirmation_branch_keeps_candidates_out_of_database(store):
     assert card["payload"]["message"] == "找到 1 个候选数据集，请选择要下载的项："
 
 
+def test_aborted_branch_persists_message_and_results(store):
+    """aborted 时若正文为空，应保留运行时 message 与 results。"""
+    sid = store.create_session()
+    runtime = FakeRuntime(
+        default={
+            "status": "aborted",
+            "message": "半截回答",
+            "results": {"knowledge_evidence": {"evidence": [{"evidence_id": "E1"}]}},
+        }
+    )
+    emit = _sink()
+
+    result = run_turn(FakeAgent(runtime=runtime), store, sid, "长任务", emit)
+
+    assert result["status"] == "aborted"
+    last = store.get_messages(sid)[-1]
+    assert "半截回答" in last["content"]
+    assert last["results"]["knowledge_evidence"]["evidence"][0]["evidence_id"] == "E1"
+
+
 def test_aborted_branch_persists_interrupted_marker(store):
     sid = store.create_session()
     runtime = FakeRuntime(

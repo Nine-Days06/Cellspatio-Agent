@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, LogOut, Square } from 'lucide-react'
+import { ArrowUp, BookOpen, LogOut, Square } from 'lucide-react'
 import { APP_VERSION, StatusBar } from '@/components/AppChrome'
 import { ComposerModelPicker } from '@/components/ComposerModelPicker'
 import { ResearchContextPicker } from '@/components/ResearchContextPicker'
@@ -96,8 +96,11 @@ function workspaceSummary(workspace?: WorkspaceInfo): string {
 export function ChatPage() {
   // 输入区本地状态：draft 属于流式输出，输入框不共用
   const [input, setInput] = useState('')
+  const [discussionMode, setDiscussionMode] = useState(false)
+  const lastSentDiscussionRef = useRef(false)
   /** 已预览的研究背景；发送一次后清空，下一轮必须重新选择。 */
   const [researchPreview, setResearchPreview] = useState<ResearchContextPreview | null>(null)
+  const [researchHasSelection, setResearchHasSelection] = useState(false)
   const [researchPickerKey, setResearchPickerKey] = useState(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
@@ -129,6 +132,8 @@ export function ChatPage() {
   const setScriptCard = useChatStore((s) => s.setScriptCard)
   const setDataCard = useChatStore((s) => s.setDataCard)
   const appendMessage = useChatStore((s) => s.appendMessage)
+  const resume = useChatStore((s) => s.resume)
+  const resyncAt = useChatStore((s) => s.resyncAt)
 
   const sessionsQuery = useSessions()
   const projectsQuery = useProjects()
@@ -299,12 +304,20 @@ export function ChatPage() {
   }, [sessionsQuery.data, projectsQuery.data, setSession])
 
   // 桌面端记住最后打开的会话，供下次启动直接续上。
+  // 回合不可续接时，服务端已落库的回答只能靠重取历史回到界面。
+  useEffect(() => {
+    if (!resyncAt || !sessionId) return
+    void queryClient.invalidateQueries({ queryKey: queryKeys.messages(sessionId) })
+  }, [resyncAt, sessionId, queryClient])
+
   useEffect(() => {
     if (sessionId) rememberSession(sessionId)
     setSelectedStage(null)
     setEvidenceSelection(null)
     setEvidencePinned(false)
     setInspectorOpen(false)
+    setDiscussionMode(false)
+    lastSentDiscussionRef.current = false
   }, [sessionId])
 
   useEffect(() => {
@@ -349,6 +362,7 @@ export function ChatPage() {
         data,
         busy: state.busy,
         currentSessionId: state.sessionId,
+        history: state.history,
       })
     ) {
       return
@@ -360,8 +374,10 @@ export function ChatPage() {
       const holder = [...data.messages].reverse().find((m) => m.pending_script !== null)
       setScriptCard({ ...data.pending_script, message_id: holder?.id ?? -1 })
     }
+    // 历史先落地再续接：否则 resume 置 busy 会让这次 hydrate 被拒，旧快照回填覆盖回答。
+    void resume()
     // busy 期间跳过后，本轮结束时必须重新尝试，否则历史永远不会 hydrate。
-  }, [messagesQuery.data, setScriptCard, busy])
+  }, [messagesQuery.data, setScriptCard, busy, resume])
 
   // ②-b 当前展示卡的 message_id 变化（恢复出新卡/换卡）→ 丢弃上一张卡的失败/成功态；
   //      同一 message_id 的 status 回写不算换卡。scriptCard 优先，与 ConfirmCard 一致。
@@ -428,6 +444,10 @@ export function ChatPage() {
   async function handleSend(): Promise<void> {
     const prompt = input.trim()
     if (!prompt || busy) return
+    if (researchHasSelection && !researchPreview) {
+      useChatStore.getState().setNotice({ kind: 'info', text: '请先预览本轮研究背景' })
+      return
+    }
     if (!sessionId) {
       // 建会话是异步的：期间 busy 仍为 false，必须自己挡住重复回车/双击，
       // 否则会建出两个会话，其中一条提问被静默丢弃。
@@ -455,8 +475,10 @@ export function ChatPage() {
         }
       : undefined
     setResearchPreview(null)
+    setResearchHasSelection(false)
     setResearchPickerKey((key) => key + 1)
-    void send(prompt, selection)
+    lastSentDiscussionRef.current = discussionMode
+    void send(prompt, selection, undefined, discussionMode)
   }
 
   /** 约束 1 重试：重发本会话最后一条用户消息 */
@@ -467,7 +489,13 @@ export function ChatPage() {
     const lastUserAt = history.reduce((at, m, i) => (m.role === 'user' ? i : at), -1)
     if (lastUserAt < 0) return
     dispatchConfirm({ type: 'reset' })
-    void send(history[lastUserAt].content)
+    // 复用提交身份：服务端若已收到同一轮，会回放而不是再跑一次模型。
+    void send(
+      history[lastUserAt].content,
+      undefined,
+      state.lastSubmissionId ?? undefined,
+      lastSentDiscussionRef.current,
+    )
   }
 
   /** 确认执行：先派发 submit（覆盖旧失败态）；成功按 action 回写卡片状态 / 清卡（T7 契约） */
@@ -834,7 +862,11 @@ export function ChatPage() {
                 type="button"
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                 onClick={() => {
-                  void logout().then(() => navigate('/'))
+                  void logout().then(() => {
+                    // 登出后旧流不能再把挂起记录写回 sessionStorage。
+                    clearSession()
+                    navigate('/')
+                  })
                 }}
               >
                 <LogOut className="size-3.5" />
@@ -870,7 +902,11 @@ export function ChatPage() {
           softWarn={softWarn}
           projectId={currentSession?.project_id}
           onRetry={handleRetry}
-          onStarter={(prompt) => { setInput(prompt); inputRef.current?.focus() }}
+          onStarter={(prompt, discussion) => {
+            setInput(prompt)
+            setDiscussionMode(discussion ?? false)
+            inputRef.current?.focus()
+          }}
           onSelectEvidence={selectEvidence}
           onEvidenceInView={followEvidence}
         />
@@ -906,7 +942,11 @@ export function ChatPage() {
             projectId={currentProject?.id ?? null}
             sessionId={sessionId}
             onPreview={setResearchPreview}
+            onSelectionChange={setResearchHasSelection}
           />
+          {researchHasSelection && !researchPreview && (
+            <p className="mb-1.5 text-xs text-destructive">已选研究背景，请先点“预览本轮引用”再发送。</p>
+          )}
           <div className="flex items-end gap-2">
             <textarea
               ref={inputRef}
@@ -940,7 +980,7 @@ export function ChatPage() {
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={!input.trim()}
+                disabled={!input.trim() || (researchHasSelection && !researchPreview)}
                 className="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 <ArrowUp className="mr-1 inline size-4" aria-hidden="true" />
@@ -948,7 +988,22 @@ export function ChatPage() {
               </button>
             )}
           </div>
-          <ComposerModelPicker />
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              aria-pressed={discussionMode}
+              onClick={() => setDiscussionMode((v) => !v)}
+              className={
+                discussionMode
+                  ? 'mt-1 flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-xs text-primary-foreground'
+                  : 'mt-1 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground'
+              }
+            >
+              <BookOpen className="size-3" aria-hidden="true" />
+              只读方法讨论
+            </button>
+            <ComposerModelPicker />
+          </div>
           </div>
           <p className="composer-help mt-2 text-xs text-muted-foreground">Enter 发送，Shift + Enter 换行；分析须独立授权。</p>
           </div>

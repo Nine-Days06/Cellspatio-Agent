@@ -15,6 +15,7 @@ from src.chat_messages import (
     make_llm_summarize,
 )
 from src.control import compact
+from src.control.agent_runtime import ABORTED_RESULT
 from src.ui.confirm_protocol import STATUS_PENDING
 from src.ui.session_store import SessionStore
 
@@ -170,6 +171,7 @@ def run_turn(
     emit: Emit,
     before_done: BeforeDone | None = None,
     research_context: str | None = None,
+    discussion: bool = False,
 ) -> dict[str, Any]:
     """执行一轮对话并返回运行时结果。
 
@@ -209,8 +211,26 @@ def run_turn(
     if workspace and workspace.get("kind") == "ephemeral":
         # 临时访客只能分析自己上传进工作区的数据，聊天里提到的服务器路径同样拒绝。
         context["allowed_input_root"] = workspace.get("root_path")
+    partial: list[str] = []
+
+    def record(event: dict[str, Any]) -> bool:
+        """转发事件，同时记下正式回答增量：中止时已生成内容仍要落库。"""
+        delivered = emit(event)
+        if (
+            delivered
+            and event.get("type") == "delta"
+            and event.get("source") != "reasoning"
+            and isinstance(event.get("text"), str)
+        ):
+            partial.append(event["text"])
+        return delivered
+
     result = agent.agent_runtime.execute(
-        prompt, context, on_event=emit, research_context=research_context
+        prompt,
+        context,
+        on_event=record,
+        research_context=research_context,
+        discussion=discussion,
     )
 
     results = result.get("results")
@@ -221,7 +241,18 @@ def run_turn(
 
     if result.get("status") == "aborted":
         # 历史统计仍读取 chat_mode；新轮次统一为普通对话。
-        finalize_turn(store, session_id, content="（已中断）", results=results, emit=emit)
+        text = "".join(partial).strip()
+        if not text:
+            text = str(result.get("message") or "").strip()
+            if text == ABORTED_RESULT["message"]:
+                text = ""
+        finalize_turn(
+            store,
+            session_id,
+            content=f"{text}\n\n（已中断）" if text else "（已中断）",
+            results=results,
+            emit=emit,
+        )
         return result
 
     if result.get("status") == "needs_script_confirmation":

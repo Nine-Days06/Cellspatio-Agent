@@ -37,6 +37,7 @@ from src.api.desktop import (
     desktop_origins,
     desktop_token,
 )
+from src.api.turn_registry import turn_registry
 from src.public_api.login_limiter import LoginLimiter
 from src.ui.analysis_roots import AnalysisRoots
 from src.ui.session_store import SessionStore
@@ -68,6 +69,8 @@ def create_app(agent: Any) -> FastAPI:
     async def lifespan(app: FastAPI):
         """单进程启动只标记旧过滤任务中断，不恢复执行。"""
         app.state.store_factory().stages.interrupt_all()
+        # 回合缓冲只在内存里；重启后旧 turn_id 必须一律不可续接，绝不重派。
+        turn_registry.clear()
         yield
 
     desktop = desktop_mode()
@@ -86,6 +89,7 @@ def create_app(agent: Any) -> FastAPI:
             allow_credentials=True,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
+            expose_headers=["X-Turn-Id"],
         )
         app.include_router(routes_desktop.desktop_router)
         app.include_router(routes_knowledge.local_router)

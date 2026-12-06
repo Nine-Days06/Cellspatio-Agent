@@ -131,6 +131,15 @@ describe('KnowledgeEvidence', () => {
     )
   })
 
+  it('同一证据编号在不同消息中生成不同锚点，历史引用不被后续轮次覆盖', () => {
+    expect(linkKnowledgeCitations('旧答 [E1]', ['E1'], 7)).toBe(
+      '旧答 [E1](#evidence-7-E1)',
+    )
+    expect(linkKnowledgeCitations('新答 [E1]', ['E1'], 8)).toBe(
+      '新答 [E1](#evidence-8-E1)',
+    )
+  })
+
   it('点击引用展开证据折叠区并滚动定位，展开后正文不再截断', () => {
     const scrollIntoView = vi.fn()
     Element.prototype.scrollIntoView = scrollIntoView

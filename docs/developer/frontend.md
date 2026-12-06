@@ -14,10 +14,10 @@
 | `web/src/components/OnboardingWizard.tsx` | 桌面首次启动三步引导：模型 → 知识库（local/remote，可选）→ 完成；由工作台挂载，可跳过 |
 | `web/src/components/LlmSettingsForm.tsx` | 供应商预设 + 模型 + BaseURL + API Key，测试连接与清除 Key；按供应商启用/禁用模型；桌面 Key 走凭据管理器 |
 | `web/src/components/ComposerModelPicker.tsx` | 桌面输入框工具区：跨供应商模型菜单（只列已连接且未禁用）与按模型档位的推理强度，复用 `ContextMenu` |
-| `web/src/components/ResearchContextPicker.tsx` | 输入区研究背景选择：按项目读取五个可选字段，勾选后预览实际附加文本、接收方与版本；未归类会话说明需先移动到项目；关闭、切换项目/会话或发送后清空 |
+| `web/src/components/ResearchContextPicker.tsx` | 输入区研究背景选择：按项目读取五个可选字段，勾选后预览实际附加文本、接收方与版本；未归类会话说明需先移动到项目；关闭、切换项目/会话或发送后清空；勾选未预览时拦截发送 |
 | `web/src/lib/researchContext.ts` | 研究背景五个字段的名称与顺序唯一前端清单，侧栏设置与输入区选择共用 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
-| `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话 |
+| `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；输入区含只读方法讨论开关；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话；切换会话复位讨论模式 |
 | `web/src/pages/RunsPage.tsx` | 项目运行只读页：`?project=&session=&run=` 定位运行，`?compare=1&left=&right=` 进入并排核对；展示跨会话运行索引、阶段尝试、人工复核历史与经校验产物；不执行 R、不审批、不登记 |
 | `web/src/components/RunComparison.tsx` | 并排核对两条运行：输入文件按 bytes+sha256 判定同源，仅在一致时并排参数/指标与静态诊断，执行与复核状态分两列；只读 |
 | `web/src/components/RunArtifactViewer.tsx` | 经校验产物按需打开：图片/文本预览、缺失禁用、错误提示不自动修复；运行页与对比页共用 |
@@ -41,7 +41,8 @@
 | `web/src/components/` | 会话、确认卡、阶段复核、图表、Markdown 等交互组件 |
 | `web/src/components/ReasoningPanel.tsx` | 统一思考条：进行中指示、字数、预览、展开回看与耗时 |
 | `web/src/lib/http.ts` | JSON 与 SSE 共用的请求/错误解析层 |
-| `web/src/lib/sse.ts` | `/api/chat` 流式事件解析 |
+| `web/src/lib/sse.ts` | `/api/chat` 流式事件解析、`X-Turn-Id` 捕获、按游标续订与显式停止 |
+| `web/src/lib/turnResume.ts` | 会话级 `sessionStorage` 挂起回合 `{turnId, cursor, submissionId?}` 读写；刷新后重试复用提交身份；`clearAllPendingTurns` 供登出清理 |
 | `web/src/lib/api.ts` | 后端 API 封装 |
 | `web/src/lib/types.ts` | 后端响应类型 |
 | `web/src/lib/sessionWorkspace.ts` | 每会话首次 restore、历史接纳、激活边界与确认校验 |
@@ -49,7 +50,7 @@
 | `web/src/lib/stageActivity.ts` | 自身/下游运行态推导 |
 | `web/src/lib/useStageReview.ts` | generation、忙碌、轮询与父级刷新 |
 | `web/src/lib/confirmState.ts` | 确认动作/状态常量与 `scriptStatusForAction` |
-| `web/src/store/chat.ts` | 对话 zustand 状态；reset 统一切换/清空的 abort 与复位 |
+| `web/src/store/chat.ts` | 对话 zustand 状态；reset 统一切换/清空的 abort 与复位；断线按游标续订、停止走服务端 |
 | `web/src/components/ThemeToggle.tsx` | 根元素 `.dark`；首屏恢复 `cellspatio-theme` |
 
 ## 约定

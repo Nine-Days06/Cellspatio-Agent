@@ -33,6 +33,7 @@ CONTRACTS = [
     ("src/api/routes_projects.py", "save_project_background", "ProjectBackgroundResponse"),
     ("src/api/routes_projects.py", "clear_project_background", "ProjectBackgroundResponse"),
     ("src/api/research_context.py", "preview_response", "ResearchContextPreview"),
+    ("src/api/routes_chat.py", "stop_turn", "StopTurnResponse"),
 ]
 
 # 边界：以下类型无法静态解析，递归到此跳过，只保留外层键校验。

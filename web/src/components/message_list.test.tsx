@@ -112,6 +112,49 @@ describe('空内容兜底（约束 1）', () => {
     expect(screen.getByText('证据原文')).toBeInTheDocument()
   })
 
+  it('历史消息中的引用与证据锚点按消息独立重建，刷新后仍可打开', () => {
+    const { container } = render(
+      <MessageList
+        {...baseProps}
+        messages={[
+          msg({
+            id: 1,
+            content: '旧建议 [E1]',
+            results: {
+              knowledge_evidence: {
+                outcome: 'supported_answer',
+                evidence: [
+                  { evidence_id: 'E1', title: 'A paper', content: '旧证据' },
+                ],
+                sources: [],
+                citations: ['E1'],
+                claims: [],
+              },
+            },
+          }),
+          msg({
+            id: 2,
+            content: '新建议 [E1]',
+            results: {
+              knowledge_evidence: {
+                outcome: 'supported_answer',
+                evidence: [
+                  { evidence_id: 'E1', title: 'A paper', content: '新证据' },
+                ],
+                sources: [],
+                citations: ['E1'],
+                claims: [],
+              },
+            },
+          }),
+        ]}
+      />,
+    )
+
+    expect(container.querySelector('#evidence-1-E1')).toBeInTheDocument()
+    expect(container.querySelector('#evidence-2-E1')).toBeInTheDocument()
+  })
+
   it('只有来源清单、没有证据正文时也不显示空消息兜底', () => {
     render(
       <MessageList
@@ -243,11 +286,13 @@ describe('流式与过程条', () => {
     delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
   })
 
-  it('起步提示只交给输入区', () => {
+  it('起步提示从研究目标出发，只交给输入区且不预设物种或平台', () => {
     const onStarter = vi.fn()
     render(<MessageList {...baseProps} onStarter={onStarter} />)
-    fireEvent.click(screen.getByRole('button', { name: /查阅文献证据/ }))
-    expect(onStarter).toHaveBeenCalledWith(expect.stringContaining('scRNA-seq'))
+    fireEvent.click(screen.getByRole('button', { name: /讨论分析方法/ }))
+    expect(onStarter).toHaveBeenCalledWith(expect.stringContaining('前提'), true)
+    const text = screen.getByRole('region', { name: '开始对话' }).textContent ?? ''
+    expect(text).not.toMatch(/人类|10x|空间转录组|scRNA-seq/)
   })
   it('draft 非空时渲染流式气泡', () => {
     render(<MessageList {...baseProps} draft="正在分析" busy />)
