@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Database, FolderOpen, LogIn, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { AppFooter, WindowControls } from '@/components/AppChrome'
 import {
   Dialog,
   DialogContent,
@@ -23,10 +23,12 @@ import {
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { isDesktop } from '@/lib/host'
+import { queryKeys, useProjects, useSessions } from '@/lib/queries'
+import { useRememberScroll } from '@/lib/routeState'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
 import { OnboardingWizard } from '@/components/OnboardingWizard'
-import type { LlmSettingsView, Project, SessionSummary, WorkspaceInfo } from '@/lib/types'
+import type { LlmSettingsView, WorkspaceInfo } from '@/lib/types'
 
 export function HomePage() {
   const [busy, setBusy] = useState<'trial' | 'workspace' | null>(null)
@@ -34,15 +36,27 @@ export function HomePage() {
   const [error, setError] = useState('')
   const [llmView, setLlmView] = useState<LlmSettingsView | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
-  const [recentProjects, setRecentProjects] = useState<Project[]>([])
-  const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([])
   const desktop = isDesktop()
+  const queryClient = useQueryClient()
+  const projectsQuery = useProjects()
+  const sessionsQuery = useSessions()
+  const scrollRef = useRememberScroll<HTMLElement>('/')
+  const recentProjects = useMemo(
+    () => (projectsQuery.data?.projects ?? []).filter((project) => !project.archived_at).slice(0, 4),
+    [projectsQuery.data],
+  )
+  const recentSessions = useMemo(
+    () => (sessionsQuery.data?.sessions ?? []).filter((session) => !session.archived_at).slice(0, 4),
+    [sessionsQuery.data],
+  )
   const fileDrop = useFileDrop({
     accept: (file) => /\.(csv|zip)$/i.test(file.name),
     onFiles: async (files) => {
       try {
         const { session } = await createSession(undefined, undefined)
         await uploadInput(session.id, files[0])
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sessions() })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.projects() })
         navigate('/workspace', `session=${encodeURIComponent(session.id)}`)
       } catch (err) {
         setError(err instanceof Error ? err.message : '导入失败')
@@ -52,16 +66,6 @@ export function HomePage() {
   })
 
   useEffect(() => {
-    void Promise.all([listProjects(true), listSessions(true)])
-      .then(([projects, sessions]) => {
-        setRecentProjects(
-          projects.projects.filter((project) => !project.archived_at).slice(0, 4),
-        )
-        setRecentSessions(
-          sessions.sessions.filter((session) => !session.archived_at).slice(0, 4),
-        )
-      })
-      .catch(() => undefined)
     if (desktop) {
       void fetchLlmSettings()
         .then((view) => {
@@ -84,6 +88,8 @@ export function HomePage() {
   async function openNewTrial(persistent: boolean) {
     if (persistent) await logout()
     await startNewWorkspace()
+    void queryClient.invalidateQueries({ queryKey: queryKeys.sessions() })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects() })
     navigate('/workspace')
   }
 
@@ -139,49 +145,16 @@ export function HomePage() {
 
   return (
     <div
-      className="relative flex min-h-dvh flex-col bg-background text-foreground"
+      className="relative flex min-h-0 flex-1 flex-col bg-background text-foreground"
       {...fileDrop.handlers}
     >
-    <header
-      data-tauri-drag-region="deep"
-      className="flex items-center justify-between border-b border-border px-6 py-3"
-    >
-      <span className="text-sm font-semibold">CellSpatio</span>
-      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
-        <button
-          type="button"
-          aria-label="导航：工作台"
-          onClick={() => navigate('/workspace')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          工作台
-        </button>
-        <button
-          type="button"
-          aria-label="导航：本地知识库"
-          onClick={() => navigate('/knowledge')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          本地知识库
-        </button>
-        <button
-          type="button"
-          aria-label="导航：设置"
-          onClick={() => navigate('/settings')}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          设置
-        </button>
-      </nav>
-      {desktop && <WindowControls />}
-    </header>
     <DropOverlay active={fileDrop.dragActive} />
     {fileDrop.message && (
       <div role="alert" className="border-b border-[color:var(--review)] bg-card px-6 py-1.5 text-xs">
         {fileDrop.message}
       </div>
     )}
-    <main className="home-page relative flex flex-1 items-start justify-start overflow-hidden px-6 py-12 md:px-10">
+    <main ref={scrollRef} className="home-page relative flex flex-1 items-start justify-start overflow-y-auto px-6 py-12 md:px-10">
       <section className="relative w-full max-w-3xl">
         <p className="text-[11px] text-muted-foreground">单细胞与空间组学工作台</p>
         <h1 className="mt-2 max-w-2xl text-2xl leading-tight font-semibold tracking-tight">
@@ -340,7 +313,6 @@ export function HomePage() {
         />
       )}
     </main>
-    <AppFooter />
     </div>
   )
 }

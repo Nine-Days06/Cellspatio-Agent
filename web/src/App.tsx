@@ -7,6 +7,7 @@ import { reportError } from './lib/errorLog'
 import { ChatPage } from './pages/ChatPage'
 import { CommandPalette } from './components/CommandPalette'
 import { GlobalCommands } from './components/GlobalCommands'
+import { AppShell, type RailSection } from './components/AppChrome'
 import { DesktopStartup } from './pages/DesktopStartup'
 import { HomePage } from './pages/HomePage'
 import { KnowledgePage } from './pages/KnowledgePage'
@@ -24,7 +25,7 @@ export default function App() {
   useEffect(() => {
     if (!ready || resumeChecked.current) return
     resumeChecked.current = true
-    // 桌面端直接续上一次会话；会话已删除/归档时留在首页。
+    // 桌面端直接续上一次会话；会话已删除/归档时留在工作台。
     const saved = readLastSession()
     if (!window.__TAURI__ || window.location.pathname !== '/' || !saved) {
       setResuming(false)
@@ -93,22 +94,45 @@ export default function App() {
       </div>
     )
   }
+  const desktop = isDesktop()
   const page =
-    route === '/login' && !isDesktop()
+    route === '/login' && !desktop
       ? <LoginPage />
-      : route === '/workspace'
+      : route === '/workspace' || (route === '/' && desktop)
         ? <ChatPage />
         : route === '/knowledge'
           ? <KnowledgePage />
           : route === '/settings'
             ? <SettingsPage />
-            : <HomePage />
-  // 以路径为 key：只播进入动画，不做退出动画，避免延迟真实导航。
-  return (
-    <div key={route} className="motion-page">
+            : desktop
+              ? <ChatPage />
+              : <HomePage />
+  // 所有主路由共用常驻外壳：外壳在页面 key 之外，切页时不重建。
+  const useShell = route === '/' || route === '/workspace' || route === '/knowledge' || route === '/settings'
+  const shellActive: RailSection | undefined =
+    route === '/workspace' || (route === '/' && desktop)
+      ? 'workspace'
+      : route === '/knowledge'
+        ? 'knowledge'
+        : route === '/settings'
+          ? 'settings'
+          : undefined
+  const content = (
+    <div key={route} className="flex min-h-0 min-w-0 flex-1 flex-col">
       {page}
+    </div>
+  )
+  return (
+    <>
+      {useShell ? (
+        <AppShell active={shellActive} showFooter={route !== '/workspace' && !(route === '/' && desktop)}>
+          {content}
+        </AppShell>
+      ) : (
+        <div key={route}>{page}</div>
+      )}
       <CommandPalette />
       <GlobalCommands />
-    </div>
+    </>
   )
 }

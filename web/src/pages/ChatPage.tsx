@@ -12,11 +12,12 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, LogOut, Square } from 'lucide-react'
-import { APP_VERSION, AppRail, AppTitleBar, StatusBar } from '@/components/AppChrome'
+import { APP_VERSION, StatusBar } from '@/components/AppChrome'
 import { StageSpine } from '@/components/StageSpine'
 import { Splitter } from '@/components/Splitter'
 import { DropOverlay } from '@/components/DropOverlay'
 import { ConfirmCard } from '@/components/ConfirmCard'
+import { OnboardingWizard } from '@/components/OnboardingWizard'
 import {
   EvidenceInspector,
   type EvidenceSelection,
@@ -30,6 +31,7 @@ import {
   ApiError,
   confirmAction,
   createSession,
+  fetchLlmSettings,
   fetchStatus,
   logout,
   registerLocalInput,
@@ -52,6 +54,7 @@ import {
 } from '@/lib/queries'
 import { sessionWorkspace } from '@/lib/sessionWorkspace'
 import { clampPaneWidth, loadPaneWidths, savePaneWidths, type PaneId } from '@/lib/paneLayout'
+import { readRouteState, writeRouteState } from '@/lib/routeState'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { loadSessionPrefs, saveSessionPrefs } from '@/lib/sessionPrefs'
 import {
@@ -137,12 +140,28 @@ export function ChatPage() {
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [inspectorVisible, setInspectorVisible] = useState(true)
   const [importOpen, setImportOpen] = useState(false)
-  const [projectsVisible, setProjectsVisible] = useState(true)
+  const [projectsVisible, setProjectsVisible] = useState(() =>
+    readRouteState('/workspace', 'projectsVisible', true),
+  )
+  const [showOnboarding, setShowOnboarding] = useState(false)
   const [spineVisible, setSpineVisible] = useState(true)
   const [paneWidths, setPaneWidths] = useState(loadPaneWidths)
   const [telemetry, setTelemetry] = useState<StatusSnapshot | null>(null)
   const [offline, setOffline] = useState(() => !navigator.onLine)
   const lastError = useLastError()
+
+  useEffect(() => {
+    writeRouteState('/workspace', 'projectsVisible', projectsVisible)
+  }, [projectsVisible])
+
+  useEffect(() => {
+    if (!isDesktop()) return
+    void fetchLlmSettings()
+      .then((view) => {
+        if (!view.onboarded) setShowOnboarding(true)
+      })
+      .catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     const update = () => setOffline(!navigator.onLine)
@@ -690,15 +709,9 @@ export function ChatPage() {
 
   return (
     <div
-      className="workspace relative flex h-dvh flex-col overflow-hidden bg-background text-foreground"
+      className="workspace relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
       {...fileDrop.handlers}
     >
-      <AppTitleBar
-        project={currentProject?.label}
-        session={currentSession?.title ?? '新会话'}
-        state={busy ? '正在执行' : '等待输入'}
-        stateTone={busy ? 'warn' : 'idle'}
-      />
       <DropOverlay active={fileDrop.dragActive} />
       {fileDrop.message && (
         <div role="alert" className="border-b border-[color:var(--review)] bg-card px-3 py-1.5 text-xs">
@@ -711,29 +724,27 @@ export function ChatPage() {
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      <AppRail active="workspace" />
+      <Sidebar
+        sessions={sessions}
+        projects={projects}
+        activeId={sessionId}
+        kbStats={kbStats}
+        env={env}
+        loading={sessionsQuery.isLoading}
+        onSelect={switchTo}
+        onCreated={handleCreated}
+        onDeleted={handleDeleted}
+        onArchived={handleDeleted}
+        onChanged={refreshNavigation}
+        collapsed={!projectsVisible}
+        style={{ width: paneWidths.projects }}
+      />
       {projectsVisible && (
-        <>
-          <Sidebar
-            sessions={sessions}
-            projects={projects}
-            activeId={sessionId}
-            kbStats={kbStats}
-            env={env}
-            loading={sessionsQuery.isLoading}
-            onSelect={switchTo}
-            onCreated={handleCreated}
-            onDeleted={handleDeleted}
-            onArchived={handleDeleted}
-            onChanged={refreshNavigation}
-            style={{ width: paneWidths.projects }}
-          />
-          <Splitter
-            ariaLabel="调整项目栏宽度"
-            onResize={(delta) => resizePane('projects', delta)}
-            className="hidden min-[1360px]:block"
-          />
-        </>
+        <Splitter
+          ariaLabel="调整项目栏宽度"
+          onResize={(delta) => resizePane('projects', delta)}
+          className="hidden md:block"
+        />
       )}
       {spineVisible && (
         <>
@@ -783,9 +794,10 @@ export function ChatPage() {
         <header className="workspace-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-2.5 md:px-7">
           <div className="min-w-0">
             <p className="text-[11px] text-muted-foreground">
-              <span className="font-medium text-foreground/80">单细胞与时空组学分析记录</span>
-              {history.length > 0 && <span className="ml-2">{history.length} 条记录</span>}
+              <span className="font-medium text-foreground">{currentSession?.title ?? '新会话'}</span>
+              <span className="ml-2">{busy ? '正在执行' : '等待输入'}</span>
               {currentProject && <span className="ml-2">项目 {currentProject.label}</span>}
+              {history.length > 0 && <span className="ml-2">{history.length} 条记录</span>}
               {workspace && !desktop && <span className="ml-2">{workspaceSummary(workspace)}</span>}
             </p>
           </div>
@@ -941,6 +953,9 @@ export function ChatPage() {
         </>
       )}
       </div>
+      {isDesktop() && (
+        <OnboardingWizard open={showOnboarding} onClose={() => setShowOnboarding(false)} />
+      )}
       <StatusBar
         items={[
           {

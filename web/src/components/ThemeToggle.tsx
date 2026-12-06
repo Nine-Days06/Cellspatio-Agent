@@ -27,7 +27,7 @@ export function ThemeToggle() {
       themeTimer.current = window.setTimeout(() => {
         themeTimer.current = null
         document.documentElement.classList.remove('theme-transition')
-      }, MOTION_MS.page)
+      }, MOTION_MS.enter)
     }
     const nextDark = !dark
     document.documentElement.classList.toggle('dark', nextDark)

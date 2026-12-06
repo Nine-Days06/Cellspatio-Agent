@@ -1,7 +1,18 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render as renderBase, screen, waitFor } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ApiError } from '@/lib/api'
+import App from '@/App'
 import { HomePage } from '@/pages/HomePage'
+
+function render(ui: ReactElement) {
+  return renderBase(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      {ui}
+    </QueryClientProvider>,
+  )
+}
 
 const fetchWorkspaceMock = vi.fn()
 const startNewWorkspaceMock = vi.fn()
@@ -163,9 +174,10 @@ describe('HomePage', () => {
   })
 
   it('每条路由只有一个 banner/nav/contentinfo', () => {
-    render(<HomePage />)
+    render(<App />)
     expect(screen.getAllByRole('banner')).toHaveLength(1)
     expect(screen.getAllByRole('navigation')).toHaveLength(1)
+    expect(screen.getAllByRole('main')).toHaveLength(1)
     expect(screen.getAllByRole('contentinfo')).toHaveLength(1)
   })
 })
