@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Database, FolderOpen, HardDrive, LogIn, Play } from 'lucide-react'
+import { ArrowRight, Database, FolderOpen, LogIn, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { AppFooter, WindowControls } from '@/components/AppChrome'
 import {
   Dialog,
   DialogContent,
@@ -9,62 +10,67 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { ApiError, fetchWorkspace, listProjects, listSessions, logout, startNewWorkspace } from '@/lib/api'
+import {
+  ApiError,
+  createSession,
+  fetchLlmSettings,
+  fetchWorkspace,
+  listProjects,
+  listSessions,
+  logout,
+  startNewWorkspace,
+  uploadInput,
+} from '@/lib/api'
 import { navigate } from '@/lib/navigation'
-import { desktopInvoke, isDesktop } from '@/lib/host'
-import type { WorkspaceInfo } from '@/lib/types'
+import { isDesktop } from '@/lib/host'
+import { useFileDrop } from '@/lib/useFileDrop'
+import { DropOverlay } from '@/components/DropOverlay'
+import { OnboardingWizard } from '@/components/OnboardingWizard'
+import type { LlmSettingsView, Project, SessionSummary, WorkspaceInfo } from '@/lib/types'
 
 export function HomePage() {
   const [busy, setBusy] = useState<'trial' | 'workspace' | null>(null)
   const [confirmTrial, setConfirmTrial] = useState<{ persistent: boolean } | null>(null)
   const [error, setError] = useState('')
-  const [desktopPaths, setDesktopPaths] = useState<{ dataDir: string; logsDir: string } | null>(null)
-  const [runtime, setRuntime] = useState<{
-    python: { path: string; present: boolean; version: string | null }
-    r: { path: string | null; present: boolean; seurat: string | null }
-    requirements: string
-  } | null>(null)
-  const [desktopNotice, setDesktopNotice] = useState('')
-  const [diagnosticNotice, setDiagnosticNotice] = useState('')
+  const [llmView, setLlmView] = useState<LlmSettingsView | null>(null)
+  const [showOnboarding, setShowOnboarding] = useState(false)
+  const [recentProjects, setRecentProjects] = useState<Project[]>([])
+  const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([])
   const desktop = isDesktop()
+  const fileDrop = useFileDrop({
+    accept: (file) => /\.(csv|zip)$/i.test(file.name),
+    onFiles: async (files) => {
+      try {
+        const { session } = await createSession(undefined, undefined)
+        await uploadInput(session.id, files[0])
+        navigate('/workspace', `session=${encodeURIComponent(session.id)}`)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '导入失败')
+      }
+    },
+    rejectMessage: (file) => `只支持 CSV 或 ZIP 文件：${file.name}`,
+  })
 
   useEffect(() => {
-    if (!desktop) return
-    void desktopInvoke<{ dataDir: string; logsDir: string }>('desktop_paths')
-      .then(setDesktopPaths)
-      .catch((err: unknown) => setDesktopNotice(err instanceof Error ? err.message : '无法读取数据目录'))
-    void desktopInvoke<typeof runtime>('runtime_report').then(setRuntime).catch(() => {})
+    void Promise.all([listProjects(true), listSessions(true)])
+      .then(([projects, sessions]) => {
+        setRecentProjects(
+          projects.projects.filter((project) => !project.archived_at).slice(0, 4),
+        )
+        setRecentSessions(
+          sessions.sessions.filter((session) => !session.archived_at).slice(0, 4),
+        )
+      })
+      .catch(() => undefined)
+    if (desktop) {
+      void fetchLlmSettings()
+        .then((view) => {
+          setLlmView(view)
+          if (!view.onboarded) setShowOnboarding(true)
+        })
+        .catch(() => {})
+    }
   }, [desktop])
-
-  async function chooseDataDir() {
-    try {
-      const selected = await desktopInvoke<string | null>('pick_data_dir')
-      if (selected) {
-        setDesktopPaths((current) => (current ? { ...current, dataDir: selected } : current))
-        setDesktopNotice('数据目录已保存，重启应用后生效。')
-      }
-    } catch (err) {
-      setDesktopNotice(err instanceof Error ? err.message : '无法选择数据目录')
-    }
-  }
-
-  async function openDir(command: 'open_data_dir' | 'open_logs') {
-    try {
-      await desktopInvoke(command)
-    } catch (err) {
-      setDesktopNotice(err instanceof Error ? err.message : '无法打开目录')
-    }
-  }
-
-  async function copyDiagnostics() {
-    try {
-      const text = await desktopInvoke<string>('diagnostics')
-      await navigator.clipboard.writeText(text)
-      setDiagnosticNotice('诊断信息已复制。')
-    } catch (err) {
-      setDiagnosticNotice(err instanceof Error ? err.message : '无法复制诊断信息')
-    }
-  }
 
   async function currentWorkspace(): Promise<WorkspaceInfo | null> {
     try {
@@ -132,41 +138,92 @@ export function HomePage() {
   }
 
   return (
-    <main className="home-page relative flex min-h-dvh items-center justify-center overflow-hidden bg-background px-6 py-12 text-foreground">
-      <div className="pointer-events-none absolute inset-0" aria-hidden="true">
-        <div className="absolute -top-40 right-[-10rem] size-[34rem] rounded-full bg-accent/70 blur-3xl" />
-        <div className="absolute -bottom-52 left-[-8rem] size-[30rem] rounded-full bg-muted/80 blur-3xl" />
+    <div
+      className="relative flex min-h-dvh flex-col bg-background text-foreground"
+      {...fileDrop.handlers}
+    >
+    <header
+      data-tauri-drag-region="deep"
+      className="flex items-center justify-between border-b border-border px-6 py-3"
+    >
+      <span className="text-sm font-semibold">CellSpatio</span>
+      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
+        <button
+          type="button"
+          aria-label="导航：工作台"
+          onClick={() => navigate('/workspace')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          工作台
+        </button>
+        <button
+          type="button"
+          aria-label="导航：本地知识库"
+          onClick={() => navigate('/knowledge')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          本地知识库
+        </button>
+        <button
+          type="button"
+          aria-label="导航：设置"
+          onClick={() => navigate('/settings')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          设置
+        </button>
+      </nav>
+      {desktop && <WindowControls />}
+    </header>
+    <DropOverlay active={fileDrop.dragActive} />
+    {fileDrop.message && (
+      <div role="alert" className="border-b border-[color:var(--review)] bg-card px-6 py-1.5 text-xs">
+        {fileDrop.message}
       </div>
-
+    )}
+    <main className="home-page relative flex flex-1 items-start justify-start overflow-hidden px-6 py-12 md:px-10">
       <section className="relative w-full max-w-3xl">
-        <p className="motion-home-step text-xs font-medium tracking-[0.24em] text-primary" data-motion-step="1">CELLSPATIO</p>
-        <h1 className="motion-home-step mt-5 max-w-2xl text-4xl leading-tight font-semibold tracking-tight md:text-5xl" data-motion-step="1">
-          从单细胞数据到可复核的分析记录
+        <p className="text-[11px] text-muted-foreground">单细胞与空间组学工作台</p>
+        <h1 className="mt-2 max-w-2xl text-2xl leading-tight font-semibold tracking-tight">
+          继续你的分析
         </h1>
-        <p className="motion-home-step mt-5 max-w-xl text-base leading-7 text-muted-foreground" data-motion-step="2">
-          CellSpatio 面向单细胞与空间组学，把数据检查、受控分析阶段和证据记录放在同一个工作台里。
-          试用空间无需注册，24 小时后自动到期。
+        <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">
+          数据检查、受控分析阶段与证据记录都在同一个工作台里。
+          {desktop ? '数据与记录都保存在本机数据目录。' : '试用空间无需注册，24 小时后自动到期。'}
         </p>
 
-        <div className="motion-home-step mt-9 flex flex-wrap gap-3" data-motion-step="3">
-          <Button size="lg" onClick={() => navigate('/login')}>
-            <LogIn />
-            登录
-          </Button>
-          <Button size="lg" variant="outline" disabled={busy !== null} onClick={() => void handleTrial()}>
-            <Play />
-            {busy === 'trial' ? '正在创建…' : '试用'}
-          </Button>
-          <Button size="lg" variant="ghost" disabled={busy !== null} onClick={() => void handleWorkspace()}>
-            <FolderOpen />
-            {busy === 'workspace' ? '正在打开…' : '工作区'}
-            <ArrowRight />
-          </Button>
-          {desktop && (
-            <Button size="lg" variant="ghost" onClick={() => navigate('/knowledge')}>
-              <Database />
-              本地知识库
-            </Button>
+        <div className="mt-9 flex flex-wrap gap-3">
+          {desktop ? (
+            <>
+              <Button size="lg" onClick={() => navigate('/workspace')}>
+                <Play />
+                开始使用
+              </Button>
+              <Button size="lg" variant="ghost" onClick={() => navigate('/knowledge')}>
+                <Database />
+                本地知识库
+              </Button>
+              <Button size="lg" variant="ghost" onClick={() => navigate('/settings')}>
+                <SlidersHorizontal />
+                设置
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button size="lg" onClick={() => navigate('/login')}>
+                <LogIn />
+                登录
+              </Button>
+              <Button size="lg" variant="outline" disabled={busy !== null} onClick={() => void handleTrial()}>
+                <Play />
+                {busy === 'trial' ? '正在创建…' : '试用'}
+              </Button>
+              <Button size="lg" variant="ghost" disabled={busy !== null} onClick={() => void handleWorkspace()}>
+                <FolderOpen />
+                {busy === 'workspace' ? '正在打开…' : '工作区'}
+                <ArrowRight />
+              </Button>
+            </>
           )}
         </div>
 
@@ -176,53 +233,78 @@ export function HomePage() {
           </p>
         )}
 
-        {desktopPaths && (
-          <section className="motion-home-step mt-8 rounded-xl border border-border bg-card/60 p-4 text-xs" data-motion-step="4">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <HardDrive className="size-4 text-primary" aria-hidden="true" />
-              <span className="font-medium text-foreground">数据目录</span>
-              <code className="max-w-full truncate text-muted-foreground" title={desktopPaths.dataDir}>
-                {desktopPaths.dataDir}
-              </code>
-              <Button type="button" size="sm" variant="outline" onClick={() => void chooseDataDir()}>
-                选择
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => void openDir('open_data_dir')}>
-                打开
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => void openDir('open_logs')}>
-                日志
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => void copyDiagnostics()}>
-                复制诊断
-              </Button>
-            </div>
-            {desktopNotice && <p className="mt-2 text-muted-foreground">{desktopNotice}</p>}
-            {diagnosticNotice && <p className="mt-2 text-muted-foreground">{diagnosticNotice}</p>}
-            {runtime?.python.version && (
-              <p className="mt-2 text-muted-foreground">
-                Python {runtime.python.version} · Seurat {runtime.r.seurat ?? '未安装'}
-              </p>
-            )}
-            {runtime && (!runtime.r.present || !runtime.r.seurat) && (
-              <p className="mt-2 text-destructive">
-                {runtime.r.present && !runtime.r.seurat
-                  ? 'R 中缺少 Seurat；请重新安装应用或修复 R 运行库。'
-                  : '未找到 R 运行时；请重新安装应用或设置 R_HOME。'}
-                要求：{runtime.requirements}。
-              </p>
-            )}
-          </section>
+        {desktop && llmView && !llmView.configured && (
+          <p role="alert" className="mt-4 text-sm text-destructive">
+            还没有可用的模型配置，回答会降级为关键词匹配。
+            <button type="button" className="ml-1 underline" onClick={() => navigate('/settings')}>
+              前往设置
+            </button>
+          </p>
         )}
 
-        <dl className="motion-home-step mt-12 grid gap-4 text-sm text-muted-foreground sm:grid-cols-3" data-motion-step="4">
+        <section aria-label="最近打开" className="mt-8 grid gap-5 border-t border-border pt-6 sm:grid-cols-2">
+            <div>
+              <h2 className="text-[11px] font-medium text-muted-foreground">最近项目</h2>
+              {recentProjects.length === 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">还没有项目。</p>
+              ) : (
+                <ul className="mt-2 space-y-1">
+                  {recentProjects.map((project) => (
+                    <li key={project.id}>
+                      <button
+                        type="button"
+                        className="w-full truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                        onClick={() =>
+                          navigate('/workspace', `project=${encodeURIComponent(project.id)}`)
+                        }
+                      >
+                        {project.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <h2 className="text-[11px] font-medium text-muted-foreground">最近会话</h2>
+              {recentSessions.length === 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">还没有会话。</p>
+              ) : (
+                <ul className="mt-2 space-y-1">
+                  {recentSessions.map((session) => (
+                    <li key={session.id}>
+                      <button
+                        type="button"
+                        className="w-full truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                        onClick={() =>
+                          navigate('/workspace', `session=${encodeURIComponent(session.id)}`)
+                        }
+                      >
+                        {session.title}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+        </section>
+
+        {recentProjects.length === 0 && recentSessions.length === 0 && (
+          <p className="mt-4 text-xs text-muted-foreground">
+            还没有项目或会话。点上方「开始使用」新建会话，或在工作台里新建/导入项目。
+          </p>
+        )}
+
+        <dl className="mt-8 grid gap-4 border-t border-border pt-6 text-xs text-muted-foreground sm:grid-cols-3">
           <div>
             <dt className="font-medium text-foreground">受控阶段</dt>
             <dd className="mt-1 leading-6">QC、PCA、聚类与 marker 逐阶段审阅。</dd>
           </div>
           <div>
             <dt className="font-medium text-foreground">独立空间</dt>
-            <dd className="mt-1 leading-6">会话与项目按工作区隔离，互不可见。</dd>
+            <dd className="mt-1 leading-6">
+              {desktop ? '会话与项目都保存在这台电脑。' : '会话与项目按工作区隔离，互不可见。'}
+            </dd>
           </div>
           <div>
             <dt className="font-medium text-foreground">证据记录</dt>
@@ -247,6 +329,18 @@ export function HomePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {desktop && (
+        <OnboardingWizard
+          open={showOnboarding}
+          onClose={() => {
+            setShowOnboarding(false)
+            void fetchLlmSettings().then(setLlmView).catch(() => {})
+          }}
+        />
+      )}
     </main>
+    <AppFooter />
+    </div>
   )
 }

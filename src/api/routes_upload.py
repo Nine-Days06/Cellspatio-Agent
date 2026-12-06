@@ -106,12 +106,14 @@ def extract_zip(archive: Path, destination: Path) -> Path:
 
 
 def _workspace_root(request: Request) -> Path:
-    """返回当前工作区上传根；缺失或不位于 data/workspaces 下则拒绝。"""
+    """返回当前上传根；桌面单用户用数据根，访客必须落在 data/workspaces 下。"""
     workspace = workspace_context(request)
     root = workspace.get("root_path")
     if not root:
         raise HTTPException(409, "工作区文件根未配置")
     path = Path(root).resolve()
+    if workspace.get("kind") == "local":
+        return path
     managed = (Path(request.app.state.repo_root) / "data" / "workspaces").resolve()
     if not path.is_relative_to(managed):
         raise HTTPException(409, "工作区文件根非法")
@@ -140,10 +142,17 @@ async def upload_input(
         raise HTTPException(404, "会话不存在")
     workspace = workspace_context(request)
     is_ephemeral = workspace.get("kind") == "ephemeral"
-    if not is_ephemeral:
+    if workspace.get("kind") not in {"ephemeral", "local"}:
         raise HTTPException(403, "管理账户请使用服务器本地路径入口")
+    # 桌面单用户不再套用访客的字节配额与单次上限。
+    single_user = workspace.get("kind") == "local"
     length = request.headers.get("content-length")
-    if length and length.isdigit() and int(length) > MAX_REQUEST_BYTES + 5 * 1024 * 1024:
+    if (
+        not single_user
+        and length
+        and length.isdigit()
+        and int(length) > MAX_REQUEST_BYTES + 5 * 1024 * 1024
+    ):
         raise HTTPException(413, "单次上传超过 300 MB")
 
     name = _safe_name(file.filename)
@@ -159,14 +168,15 @@ async def upload_input(
     archive = target_dir / f"source{suffix}"
     saved = 0
     try:
-        remaining = MAX_REQUEST_BYTES
+        remaining = None if single_user else MAX_REQUEST_BYTES
         with archive.open("wb") as dst:
             while chunk := await file.read(_CHUNK):
                 saved += len(chunk)
-                if saved > MAX_FILE_BYTES:
-                    raise UploadRejected("单个文件超过 100 MB", 413)
-                if saved > remaining:
-                    raise UploadRejected("单次上传超过 300 MB", 413)
+                if remaining is not None:
+                    if saved > MAX_FILE_BYTES:
+                        raise UploadRejected("单个文件超过 100 MB", 413)
+                    if saved > remaining:
+                        raise UploadRejected("单次上传超过 300 MB", 413)
                 dst.write(chunk)
         _enforce_quota(base_uploads, target_dir, root, ephemeral=is_ephemeral)
 
@@ -174,7 +184,7 @@ async def upload_input(
             extracted = target_dir / "extracted"
             input_path = extract_zip(archive, extracted)
             archive.unlink(missing_ok=True)
-            if tree_usage_bytes(extracted) > MAX_REQUEST_BYTES:
+            if not single_user and tree_usage_bytes(extracted) > MAX_REQUEST_BYTES:
                 raise UploadRejected("压缩包解压后超过 300 MB", 413)
             _enforce_quota(base_uploads, target_dir, root, ephemeral=is_ephemeral)
         else:

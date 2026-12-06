@@ -16,3 +16,7 @@ asyncpg>=0.31.0
 pgvector>=0.4.2
 argon2-cffi>=23.1.0
 pypdf>=5.0.0
+python-multipart>=0.0.9
+# lightrag.llm.ollama 在导入时用 pipmaster 自动装 ollama；uv 运行时是 PEP668
+# 托管环境，自动安装会失败，所以必须显式声明。
+ollama>=0.5.4

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Database, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { AppFooter, WindowControls } from '@/components/AppChrome'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
@@ -14,23 +15,20 @@ import {
   clearKnowledgeLibrary,
   deleteKnowledgeDocument,
   fetchKnowledgeLibrary,
-  fetchKnowledgeSettings,
   importKnowledgeDocument,
   listProjects,
   retryKnowledgeDocument,
-  testKnowledgeRemote,
-  updateKnowledgeSettings,
 } from '@/lib/api'
-import { desktopInvoke, isDesktop } from '@/lib/host'
 import { navigate } from '@/lib/navigation'
+import { isDesktop } from '@/lib/host'
+import { KnowledgeConnectionCard } from '@/components/KnowledgeConnectionCard'
+import { useFileDrop } from '@/lib/useFileDrop'
+import { DropOverlay } from '@/components/DropOverlay'
 import type {
   KnowledgeDocument,
   KnowledgeLibraryView,
-  KnowledgeSettingsView,
   Project,
 } from '@/lib/types'
-
-type Backend = 'local' | 'remote' | 'off'
 
 const bytesText = (value: number) => {
   if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`
@@ -41,17 +39,12 @@ const bytesText = (value: number) => {
 export function KnowledgePage() {
   const [library, setLibrary] = useState<KnowledgeLibraryView | null>(null)
   const [projectOptions, setProjectOptions] = useState<Project[]>([])
-  const [settings, setSettings] = useState<KnowledgeSettingsView | null>(null)
-  const [backend, setBackend] = useState<Backend>('local')
-  const [remoteUrl, setRemoteUrl] = useState('')
-  const [token, setToken] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [projectFilter, setProjectFilter] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
-  const desktop = isDesktop()
   const projects = Array.from(
     new Set([
       ...projectOptions.map((project) => project.id),
@@ -64,7 +57,6 @@ export function KnowledgePage() {
 
   useEffect(() => {
     void refresh()
-    void loadSettings()
   }, [])
 
   async function refresh() {
@@ -80,18 +72,7 @@ export function KnowledgePage() {
     }
   }
 
-  async function loadSettings() {
-    try {
-      const current = await fetchKnowledgeSettings()
-      setSettings(current)
-      setBackend(current.backend === 'server' ? 'local' : current.backend)
-      setRemoteUrl(current.remote_url)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '无法读取知识设置')
-    }
-  }
-
-  async function importFiles(files: FileList | null) {
+  async function importFiles(files: FileList | File[] | null) {
     if (!files?.length) return
     setBusy(true)
     setError('')
@@ -130,65 +111,6 @@ export function KnowledgePage() {
     }
   }
 
-  async function saveSettings() {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      if (desktop && token.trim()) {
-        await desktopInvoke('save_knowledge_token', { token: token.trim() })
-      }
-      const payload: Parameters<typeof updateKnowledgeSettings>[0] = {
-        backend,
-        remote_url: remoteUrl.trim(),
-      }
-      if (token.trim()) payload.token = token.trim()
-      const updated = await updateKnowledgeSettings(payload)
-      setSettings(updated)
-      setNotice('设置已保存')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '保存设置失败')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function testConnection() {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      const result = await testKnowledgeRemote(remoteUrl.trim(), token.trim())
-      if (result.ok) setNotice(result.message)
-      else setError(`${result.message}（${result.reason ?? 'unknown'}）`)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '测试连接失败')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function clearToken() {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      if (desktop) await desktopInvoke('clear_knowledge_token')
-      const updated = await updateKnowledgeSettings({
-        backend,
-        remote_url: remoteUrl.trim(),
-        token: '',
-      })
-      setSettings(updated)
-      setToken('')
-      setNotice('知识令牌已清除')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '清除令牌失败')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function clearAll() {
     setBusy(true)
     setError('')
@@ -204,11 +126,61 @@ export function KnowledgePage() {
     }
   }
 
+  const fileDrop = useFileDrop({
+    accept: (file) => /\.(md|markdown|txt|csv|pdf|docx)$/i.test(file.name),
+    onFiles: (files) => importFiles(files),
+    rejectMessage: (file) => `不支持的文件类型：${file.name}`,
+  })
+  const desktop = isDesktop()
+
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-6 px-6 py-8">
+    <div
+      className="relative flex min-h-dvh flex-col bg-background text-foreground"
+      {...fileDrop.handlers}
+    >
+    <header
+      data-tauri-drag-region="deep"
+      className="flex items-center justify-between border-b border-border px-6 py-3"
+    >
+      <span className="text-sm font-semibold">本地知识库</span>
+      <nav aria-label="主导航" className="flex items-center gap-1 text-sm">
+        <button
+          type="button"
+          aria-label="导航：工作台"
+          onClick={() => navigate('/workspace')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          工作台
+        </button>
+        <button
+          type="button"
+          aria-label="导航：主页"
+          onClick={() => navigate('/')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          主页
+        </button>
+        <button
+          type="button"
+          aria-label="导航：设置"
+          onClick={() => navigate('/settings')}
+          className="rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          设置
+        </button>
+      </nav>
+      {desktop && <WindowControls />}
+    </header>
+    <DropOverlay active={fileDrop.dragActive} />
+    {fileDrop.message && (
+      <div role="alert" className="border-b border-[color:var(--review)] bg-card px-6 py-1.5 text-xs">
+        {fileDrop.message}
+      </div>
+    )}
+    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-6 py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Local library</p>
+          <p className="text-[11px] text-muted-foreground">本地资料库</p>
           <h1 className="text-2xl font-semibold">本地知识库</h1>
         </div>
         <div className="flex gap-2">
@@ -244,7 +216,8 @@ export function KnowledgePage() {
           <CardTitle className="flex items-center gap-2"><Database className="h-4 w-4" /> 文档</CardTitle>
           <div className="flex gap-2">
             <select
-              className="rounded-md border bg-background px-2 text-sm"
+              name="knowledge-project-filter"
+              className="rounded-md border bg-background px-2 text-sm text-foreground"
               value={projectFilter}
               onChange={(event) => setProjectFilter(event.target.value)}
               aria-label="按项目筛选"
@@ -259,6 +232,8 @@ export function KnowledgePage() {
             <input
               ref={fileRef}
               type="file"
+              name="knowledge-files"
+              autoComplete="off"
               multiple
               accept=".md,.markdown,.txt,.csv,.pdf,.docx"
               className="hidden"
@@ -278,8 +253,11 @@ export function KnowledgePage() {
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{document.title}</p>
                 <p className="text-xs text-muted-foreground">
-                  {document.source_kind === 'run_summary' ? '运行记忆' : document.source_kind === 'saved_answer' ? '已保存回答' : '本地资料'}
-                  {document.project_id ? ` · 项目 ${document.project_id.slice(0, 8)}` : ''} · {bytesText(document.size_bytes)}
+                  <span className="font-medium text-foreground/80">
+                    {document.source_kind === 'run_summary' ? '运行记忆' : document.source_kind === 'saved_answer' ? '已保存回答' : '本地资料'}
+                  </span>
+                  <span className="ml-2">大小 {bytesText(document.size_bytes)}</span>
+                  {document.project_id && <span className="ml-2">项目 {document.project_id.slice(0, 8)}</span>}
                 </p>
                 {document.status === 'failed' && <p className="text-xs text-destructive">{document.error}</p>}
               </div>
@@ -298,59 +276,7 @@ export function KnowledgePage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader><CardTitle>知识后端</CardTitle></CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            {(['local', 'remote', 'off'] as const).map((value) => (
-              <Button
-                key={value}
-                variant={backend === value ? 'default' : 'outline'}
-                onClick={() => setBackend(value)}
-              >
-                {value === 'local' ? '本地资料库' : value === 'remote' ? '服务器文献库' : '关闭'}
-              </Button>
-            ))}
-          </div>
-          {backend === 'remote' && (
-            <div className="grid gap-3 md:grid-cols-2">
-              <label className="space-y-1 text-sm">
-                <span>服务器地址</span>
-                <input
-                  className="w-full rounded-md border bg-background px-3 py-2"
-                  value={remoteUrl}
-                  onChange={(event) => setRemoteUrl(event.target.value)}
-                  placeholder="https://example.com"
-                />
-              </label>
-              <label className="space-y-1 text-sm">
-                <span>知识令牌</span>
-                <input
-                  className="w-full rounded-md border bg-background px-3 py-2"
-                  type="password"
-                  value={token}
-                  onChange={(event) => setToken(event.target.value)}
-                  placeholder={settings?.has_token ? '已保存在系统凭据库' : 'kb_...'}
-                />
-              </label>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => void saveSettings()} disabled={busy}>保存设置</Button>
-            {backend === 'remote' && (
-              <Button variant="outline" onClick={() => void testConnection()} disabled={busy}>测试连接</Button>
-            )}
-            {desktop && settings?.has_token && (
-              <Button variant="outline" onClick={() => void clearToken()} disabled={busy}>
-                清除令牌
-              </Button>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            远程只查询服务器共享文献库，不发送本地文档、文件名、路径或令牌以外的内容。
-          </p>
-        </CardContent>
-      </Card>
+      <KnowledgeConnectionCard />
 
       <Dialog open={confirmClear} onOpenChange={setConfirmClear}>
         <DialogContent>
@@ -365,5 +291,7 @@ export function KnowledgePage() {
         </DialogContent>
       </Dialog>
     </main>
+    <AppFooter />
+    </div>
   )
 }

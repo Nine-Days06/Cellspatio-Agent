@@ -62,7 +62,7 @@ export function PcaDimensions({ sessionId, runId, filterAttemptId, attemptId, re
       <p className="whitespace-pre-wrap">依据：{state.current.reason}</p>
     </div> : <p role="status">暂无当前有效维度记录</p>}
     <details open={!state?.current}><summary>填写或修改维度选择</summary>
-    <label className="block space-y-1"><span>维度数 k（手工填写）</span><Input type="number" min={1} max={state?.evidence?.actual_pcs} step={1} value={nDims} disabled={!gate.available} onChange={(event) => setNDims(event.target.value)} /></label>
+    <label className="block space-y-1"><span>维度数 k（手工填写）</span><Input name="pca-dims" inputMode="numeric" type="number" min={1} max={state?.evidence?.actual_pcs} step={1} value={nDims} disabled={!gate.available} onChange={(event) => setNDims(event.target.value)} /></label>
     {valid && <p className="break-words">将记录：[{Array.from({ length: k }, (_, i) => i + 1).join(', ')}]</p>}
     <label className="block space-y-1"><span>维度选择依据（仅本地）</span><Textarea maxLength={2000} value={reason} disabled={!gate.available} onChange={(event) => setReason(event.target.value)} /></label>
     <div className="flex flex-wrap gap-2">

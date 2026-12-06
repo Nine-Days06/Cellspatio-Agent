@@ -16,10 +16,19 @@ const MAX_FILE_BYTES = 100 * 1024 * 1024
 
 export function UploadDialog({
   onSubmit,
+  open: controlledOpen,
+  onOpenChange,
 }: {
   onSubmit: (file: File) => Promise<void>
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [internalOpen, setInternalOpen] = useState(false)
+  const open = controlledOpen ?? internalOpen
+  const setOpen = (next: boolean) => {
+    setInternalOpen(next)
+    onOpenChange?.(next)
+  }
   const [file, setFile] = useState<File | null>(null)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -67,6 +76,8 @@ export function UploadDialog({
         </DialogHeader>
         <input
           ref={inputRef}
+          name="upload-file"
+          autoComplete="off"
           aria-label="选择上传文件"
           type="file"
           accept=".csv,.zip"

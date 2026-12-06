@@ -3,6 +3,7 @@ import type {
   MessagesResponse,
   Session,
   SessionSummary,
+  SessionStages,
   SidebarResponse,
   WireMessage,
   QcReviewState,
@@ -20,6 +21,8 @@ import type {
   LoginResponse,
   KnowledgeLibraryView,
   KnowledgeSettingsView,
+  LlmSettingsView,
+  StatusSnapshot,
 } from '@/lib/types'
 import { jsonHeaders, requestJson } from '@/lib/http'
 
@@ -36,6 +39,14 @@ const archivedQuery = (includeArchived: boolean) =>
 
 export function listSessions(includeArchived = false): Promise<{ sessions: SessionSummary[] }> {
   return requestJson(`/api/sessions${archivedQuery(includeArchived)}`, { method: 'GET' })
+}
+
+export function fetchStages(sessionId: string): Promise<SessionStages> {
+  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/stages`, { method: 'GET' })
+}
+
+export function fetchStatus(): Promise<StatusSnapshot> {
+  return requestJson('/api/status', { method: 'GET' })
 }
 
 export function createSession(title?: string, projectId?: string | null): Promise<{ session: Session }> {
@@ -292,4 +303,31 @@ export function testKnowledgeRemote(
   token: string,
 ): Promise<{ ok: boolean; reason?: string; message: string }> {
   return requestJson('/api/knowledge/settings/test', jsonInit('POST', { remote_url: remoteUrl, token }))
+}
+
+export function fetchLlmSettings(): Promise<LlmSettingsView> {
+  return requestJson('/api/llm/settings')
+}
+
+export function updateLlmSettings(body: {
+  provider: string
+  model: string
+  base_url: string
+  api_key?: string
+  onboarded?: boolean
+}): Promise<LlmSettingsView> {
+  return requestJson('/api/llm/settings', jsonInit('PUT', body))
+}
+
+export function testLlmConnection(body: {
+  provider: string
+  model: string
+  base_url: string
+  api_key: string
+}): Promise<{ ok: boolean; error: string }> {
+  return requestJson('/api/llm/test', jsonInit('POST', body))
+}
+
+export function clearLlmKey(): Promise<LlmSettingsView> {
+  return requestJson('/api/llm/clear-key', jsonInit('POST', {}))
 }

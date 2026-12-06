@@ -167,3 +167,24 @@ def test_qc_route_rejects_directory_outside_roots(tmp_path, monkeypatch):
     body = _client(allowed, allowed).get(f"/api/sessions/{session_id}/qc/{directory.name}").json()
 
     assert body["blocked"] == ["QC 目录非法，请重新 QC"]
+
+
+def test_single_user_root_replaces_repo_data_layer(tmp_path):
+    store = SessionStore(tmp_path / "s.db")
+    session_id = store.create_session()
+
+    roots = AnalysisRoots(store, tmp_path, data_root=tmp_path, single_user=True)
+
+    assert roots.for_session(session_id) == (tmp_path / "analysis").resolve()
+
+
+def test_single_user_falls_back_when_old_workspace_is_gone(tmp_path):
+    db = tmp_path / "s.db"
+    store = SessionStore(db)
+    workspace_id = store.create_workspace(kind="ephemeral", label="旧工作区")
+    store.set_workspace_status(workspace_id, "expired")
+    session_id = SessionStore(db, workspace_id=workspace_id).create_session()
+
+    roots = AnalysisRoots(store, tmp_path, data_root=tmp_path, single_user=True)
+
+    assert roots.for_session(session_id) == (tmp_path / "analysis").resolve()

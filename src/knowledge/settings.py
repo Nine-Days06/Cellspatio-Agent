@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from src.config import is_local_mode
+from src.config import data_root, is_local_mode
 
 VALID_BACKENDS = ("local", "remote", "off", "server")
 
@@ -46,7 +46,7 @@ class KnowledgeSettingsStore:
     def __init__(self, path: Path | str | None = None) -> None:
         """解析设置路径并加载落盘的后端与地址。"""
         override = os.environ.get("CELLSPATIO_KNOWLEDGE_SETTINGS", "").strip()
-        self.path = Path(path or override or Path.cwd() / "data" / "knowledge" / "settings.json")
+        self.path = Path(path or override or data_root() / "knowledge" / "settings.json")
         self._lock = threading.Lock()
         self._settings = self._load()
 

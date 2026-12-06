@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { ChatKnowledgeResult } from '@/lib/types'
 import { dedupeEvidenceBySource, dedupeSources } from '@/lib/knowledge'
 import { cn } from '@/lib/utils'
@@ -47,13 +48,32 @@ export function KnowledgeEvidence({
   question,
   answer,
   projectId,
+  onSelectEvidence,
+  onEvidenceInView,
 }: {
   data: ChatKnowledgeResult
   messageId: number
   question?: string
   answer?: string
   projectId?: string | null
+  /** 选中片段；正文 [E#] 与检查器共用同一选中模型。 */
+  onSelectEvidence?: (messageId: number, evidenceId: string) => void
+  /** 片段滚入视口时触发；检查器未固定时据此跟随。 */
+  onEvidenceInView?: (messageId: number, evidenceId: string) => void
 }) {
+  const listRef = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    if (!onEvidenceInView || !listRef.current || typeof IntersectionObserver === 'undefined') return
+    const rows = listRef.current.querySelectorAll<HTMLElement>('[data-evidence-row]')
+    if (rows.length === 0) return
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.find((entry) => entry.isIntersecting)
+      const id = visible?.target.getAttribute('data-evidence-row')
+      if (id) onEvidenceInView(messageId, id)
+    })
+    rows.forEach((row) => observer.observe(row))
+    return () => observer.disconnect()
+  }, [messageId, onEvidenceInView])
   const evidence =
     data.scope === 'exhaustive' && !data.source_id
       ? dedupeEvidenceBySource(data.evidence)
@@ -107,12 +127,25 @@ export function KnowledgeEvidence({
         </p>
       )}
       {evidence.length > 0 && (
-        <ul className="mt-2 space-y-2">
+        <ul ref={listRef} className="mt-2 space-y-2">
           {evidence.map((item) => (
             <li
               key={item.evidence_id}
+              role="button"
+              aria-label={`查看证据 ${item.evidence_id}${item.title ? `：${item.title}` : ''}`}
               id={knowledgeAnchor(messageId, item.evidence_id)}
-              className="min-w-0"
+              data-evidence-row={item.evidence_id}
+              tabIndex={0}
+              onClick={(event) => {
+                if ((event.target as HTMLElement).closest('a')) return
+                onSelectEvidence?.(messageId, item.evidence_id)
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                onSelectEvidence?.(messageId, item.evidence_id)
+              }}
+              className="min-w-0 cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
               <div className="flex flex-wrap items-baseline gap-1.5">
                 <span className="font-mono text-[11px] text-primary">[{item.evidence_id}]</span>

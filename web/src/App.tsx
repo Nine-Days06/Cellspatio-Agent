@@ -1,17 +1,50 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useRoute } from './lib/navigation'
-import { desktopHost, desktopInvoke } from './lib/host'
-import { fetchKnowledgeSettings, updateKnowledgeSettings } from './lib/api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { navigate, useRoute } from './lib/navigation'
+import { desktopHost, desktopInvoke, isDesktop } from './lib/host'
+import { fetchKnowledgeSettings, listSessions, updateKnowledgeSettings } from './lib/api'
+import { pickResumeSession, readLastSession } from './lib/resume'
+import { reportError } from './lib/errorLog'
 import { ChatPage } from './pages/ChatPage'
+import { CommandPalette } from './components/CommandPalette'
+import { GlobalCommands } from './components/GlobalCommands'
 import { DesktopStartup } from './pages/DesktopStartup'
 import { HomePage } from './pages/HomePage'
 import { KnowledgePage } from './pages/KnowledgePage'
 import { LoginPage } from './pages/LoginPage'
+import { SettingsPage } from './pages/SettingsPage'
 
 export default function App() {
   const route = useRoute()
   const [ready, setReady] = useState(() => !desktopHost()?.startup)
   const handleReady = useCallback(() => setReady(true), [])
+  const [resuming, setResuming] = useState(
+    () => Boolean(window.__TAURI__) && window.location.pathname === '/',
+  )
+  const resumeChecked = useRef(false)
+  useEffect(() => {
+    if (!ready || resumeChecked.current) return
+    resumeChecked.current = true
+    // 桌面端直接续上一次会话；会话已删除/归档时留在首页。
+    const saved = readLastSession()
+    if (!window.__TAURI__ || window.location.pathname !== '/' || !saved) {
+      setResuming(false)
+      return
+    }
+    void listSessions(true)
+      .then(({ sessions }) => {
+        if (pickResumeSession(sessions, saved)) navigate('/workspace')
+      })
+      .catch(() => undefined)
+      .finally(() => setResuming(false))
+  }, [ready])
+  useEffect(() => {
+    const onRejection = (event: PromiseRejectionEvent) =>
+      reportError(event.reason instanceof Error ? event.reason.message : event.reason)
+    window.addEventListener('unhandledrejection', onRejection)
+    return () => {
+      window.removeEventListener('unhandledrejection', onRejection)
+    }
+  }, [])
   useEffect(() => {
     let dispose: (() => void) | undefined
     void window.__TAURI__?.event
@@ -53,18 +86,29 @@ export default function App() {
     }).catch(() => undefined)
   }, [ready])
   if (!ready) return <DesktopStartup onReady={handleReady} />
+  if (resuming) {
+    return (
+      <div role="status" className="grid h-dvh place-items-center bg-background text-sm text-muted-foreground">
+        正在恢复上次会话…
+      </div>
+    )
+  }
   const page =
-    route === '/login'
+    route === '/login' && !isDesktop()
       ? <LoginPage />
       : route === '/workspace'
         ? <ChatPage />
         : route === '/knowledge'
           ? <KnowledgePage />
-          : <HomePage />
+          : route === '/settings'
+            ? <SettingsPage />
+            : <HomePage />
   // 以路径为 key：只播进入动画，不做退出动画，避免延迟真实导航。
   return (
     <div key={route} className="motion-page">
       {page}
+      <CommandPalette />
+      <GlobalCommands />
     </div>
   )
 }

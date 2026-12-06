@@ -9,6 +9,7 @@ import { useStageReview } from '@/lib/useStageReview'
 import { PcaDimensions } from '@/components/PcaDimensions'
 import { ClusterReview } from '@/components/ClusterReview'
 import { AnalysisImage } from '@/components/AnalysisImage'
+import { StageSection } from '@/components/StageSection'
 
 /** PCA 是独立授权；恢复和轮询只有 GET，不会重跑失败或中断。 */
 export function PcaReview({ sessionId, runId, filterAttemptId, revision, onRunning, onRecorded }: {
@@ -62,8 +63,7 @@ export function PcaReview({ sessionId, runId, filterAttemptId, revision, onRunni
     running,
     reasonProvided: reason.trim().length > 0,
   })
-  return <section aria-label="归一化与 PCA 独立授权" className="analysis-stage space-y-3">
-    <h4 className="font-medium">归一化与 PCA · 独立授权</h4>
+  return <StageSection label="归一化与 PCA 独立授权" title="归一化与 PCA · 独立授权">
     {error && <p role="alert">{error}</p>}
     {state?.blocked.map((text) => <p role="alert" key={text}>{text}</p>)}
     <details open={!attempted || running}><summary>PCA 协议与授权记录</summary>
@@ -88,5 +88,5 @@ export function PcaReview({ sessionId, runId, filterAttemptId, revision, onRunni
         <ClusterReview key={`cluster:${sessionId}:${runId}:${filterAttemptId}:${a.attempt_id}`} sessionId={sessionId} runId={runId} filterAttemptId={filterAttemptId} pcaAttemptId={a.attempt_id} revision={revision} disabled={running} onRecorded={onRecorded} onRunning={(active) => setClusterRunning((ids) => active ? [...ids.filter((id) => id !== a.attempt_id), a.attempt_id] : ids.filter((id) => id !== a.attempt_id))} />
       </>}
     </div>)}
-  </section>
+  </StageSection>
 }

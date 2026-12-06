@@ -1,44 +1,159 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ColumnDef } from '@tanstack/react-table'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { DataTable } from '@/components/DataTable'
+import { StageSection } from '@/components/StageSection'
 import { executeMarkers, fetchMarkerCandidates, fetchMarkers, markerDiagnosticPath, recordClusterAcceptance, recordClusterRejection, reviewMarkers } from '@/lib/api'
 import { stageActivity } from '@/lib/stageActivity'
 import { evaluateStageGate, isAttemptedByBinding } from '@/lib/stageGate'
 import { useStageReview } from '@/lib/useStageReview'
-import type { MarkerPage, MarkerState } from '@/lib/types'
+import type { MarkerCandidate, MarkerState } from '@/lib/types'
 import { AnalysisImage } from '@/components/AnalysisImage'
 
 type Source = { sessionId: string; runId: string; filterAttemptId: string; pcaAttemptId: string; clusterAttemptId: string }
 
 /** 只读分页与绘图始终绑定确切 attempt；切换身份丢弃旧响应。 */
 function MarkerTable({ source, attemptId }: { source: Source; attemptId: string }) {
-  const [offset, setOffset] = useState(0)
-  const [page, setPage] = useState<MarkerPage | null>(null)
+  const [rows, setRows] = useState<MarkerCandidate[]>([])
+  const [total, setTotal] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [detail, setDetail] = useState<MarkerCandidate | null>(null)
   const [error, setError] = useState('')
+  const detailRef = useRef<HTMLElement>(null)
+  const restoreFocusRef = useRef<HTMLElement | null>(null)
   const { sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId } = source
   useEffect(() => {
+    if (!detail) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDetail(null)
+    }
+    window.addEventListener('keydown', onKey)
+    detailRef.current?.querySelector<HTMLElement>('button')?.focus()
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      restoreFocusRef.current?.focus()
+    }
+  }, [detail])
+  useEffect(() => {
     let ignore = false
-    setPage(null); setError('')
-    fetchMarkerCandidates({ sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId }, attemptId, offset)
-      .then((next) => { if (!ignore) setPage(next) })
-      .catch((err: Error) => { if (!ignore) setError(err.message) })
+    setRows([]); setTotal(null); setDetail(null); setError(''); setLoading(true)
+    async function loadAll() {
+      let offset = 0
+      let all: MarkerCandidate[] = []
+      while (!ignore) {
+        const page = await fetchMarkerCandidates(
+          { sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId },
+          attemptId,
+          offset,
+        )
+        if (ignore) return
+        all = all.concat(page.rows)
+        setRows(all)
+        setTotal(page.total)
+        if (page.rows.length === 0 || all.length >= page.total) break
+        offset = page.offset + page.rows.length
+      }
+      if (!ignore) setLoading(false)
+    }
+    void loadAll().catch((err: Error) => {
+      if (!ignore) {
+        setError(err.message)
+        setLoading(false)
+      }
+    })
     return () => { ignore = true }
-  }, [sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId, attemptId, offset])
+  }, [sessionId, runId, filterAttemptId, pcaAttemptId, clusterAttemptId, attemptId])
+  const columns = useMemo<ColumnDef<MarkerCandidate, unknown>[]>(() => [
+    { accessorKey: 'cluster_id', header: '簇', size: 70 },
+    { accessorKey: 'feature_id', header: '原 feature ID', size: 150 },
+    { accessorKey: 'symbol', header: 'symbol', size: 110 },
+    { accessorKey: 'feature_key', header: '分析键', size: 160 },
+    {
+      accessorKey: 'avg_log2FC',
+      header: 'avg_log2FC',
+      size: 110,
+      cell: ({ getValue }) => Number(getValue()).toPrecision(4),
+    },
+    {
+      id: 'pct.1',
+      accessorFn: (row) => row['pct.1'],
+      header: 'pct.1',
+      size: 70,
+      cell: ({ getValue }) => Number(getValue()).toPrecision(4),
+    },
+    {
+      id: 'pct.2',
+      accessorFn: (row) => row['pct.2'],
+      header: 'pct.2',
+      size: 70,
+      cell: ({ getValue }) => Number(getValue()).toPrecision(4),
+    },
+    {
+      accessorKey: 'p_val',
+      header: 'raw p',
+      size: 110,
+      cell: ({ getValue }) => Number(getValue()).toPrecision(4),
+    },
+    {
+      accessorKey: 'p_val_adj',
+      header: 'Bonferroni p',
+      size: 130,
+      cell: ({ getValue }) => Number(getValue()).toPrecision(4),
+    },
+  ], [])
   return <div className="space-y-2">
     {error && <p role="alert">{error}</p>}
-    {!page && !error && <p role="status">读取候选表…</p>}
-    {page && <>
-      <p>候选 {page.total.toLocaleString()} 条 · 显示 {page.rows.length ? offset + 1 : 0}–{offset + page.rows.length}</p>
-      {page.rows.length > 0 && <p className="text-xs text-muted-foreground">表内可横向滚动查看统计列；表头随纵向滚动保留。</p>}
-      <div className="max-h-96 overflow-auto" tabIndex={0} role="region" aria-label="未复核 marker 候选表，可横向滚动">
-        <table className="w-full whitespace-nowrap text-left text-xs"><caption className="sr-only">未复核 marker 候选，双向检验结果</caption><thead><tr>{['簇', '原 feature ID', 'symbol', '分析键', 'avg_log2FC', 'pct.1', 'pct.2', 'raw p', 'Bonferroni p'].map((h) => <th scope="col" className="p-2" key={h}>{h}</th>)}</tr></thead>
-          <tbody>{page.rows.map((r) => <tr className="border-t border-border" key={`${r.cluster_id}:${r.feature_key}`}>
-            <td className="p-2">{r.cluster_id}</td><td className="p-2">{r.feature_id}</td><td className="p-2">{r.symbol}</td><td className="p-2">{r.feature_key}</td>
-            {[r.avg_log2FC, r['pct.1'], r['pct.2'], r.p_val, r.p_val_adj].map((value, i) => <td className="p-2" key={i}>{value.toPrecision(4)}</td>)}
-          </tr>)}</tbody></table>
-      </div>
-      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>上一页候选</Button><Button variant="outline" disabled={offset + page.rows.length >= page.total} onClick={() => setOffset(offset + 100)}>下一页候选</Button></div>
-    </>}
+    <p role="status">
+      候选 {(total ?? rows.length).toLocaleString()} 条
+      {total !== null && ` · 已加载 ${rows.length.toLocaleString()}`}
+    </p>
+    <DataTable
+      rows={rows}
+      columns={columns}
+      getRowId={(row) => `${row.cluster_id}:${row.feature_key}`}
+      loading={loading}
+      filterPlaceholder="筛选簇、symbol 或统计值…"
+      emptyText={loading ? '读取候选表…' : '没有候选'}
+      onOpenRow={(row) => {
+        restoreFocusRef.current = document.activeElement as HTMLElement | null
+        setDetail(row)
+      }}
+    />
+    <p className="text-xs text-muted-foreground">表头固定，列宽可拖动；上下键移动行，Enter 或双击查看完整元数据。</p>
+    {detail && (
+      <>
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/20"
+          onClick={() => setDetail(null)}
+        />
+        <aside
+          ref={detailRef}
+          aria-label="marker 行详情"
+          className="fixed inset-y-0 right-0 z-50 flex w-[min(360px,92vw)] flex-col border-l border-border bg-card text-xs shadow-xl"
+        >
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+            <span className="font-medium">簇 {detail.cluster_id} · {detail.symbol}</span>
+            <button
+              type="button"
+              className="rounded px-2 py-0.5 hover:bg-muted"
+              onClick={() => setDetail(null)}
+            >
+              关闭
+            </button>
+          </div>
+          <dl className="grid min-h-0 flex-1 grid-cols-[auto_1fr] content-start gap-x-3 gap-y-1 overflow-auto p-3">
+            {Object.entries(detail).map(([key, value]) => (
+              <div key={key} className="contents">
+                <dt className="font-mono text-muted-foreground">{key}</dt>
+                <dd className="break-all">{String(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </aside>
+      </>
+    )}
   </div>
 }
 
@@ -163,8 +278,7 @@ export function MarkerReview({ sessionId, runId, filterAttemptId, pcaAttemptId, 
     running,
     reasonProvided: reason.trim().length > 0,
   })
-  return <section aria-label="聚类接受与 marker 独立授权" className="analysis-stage space-y-3">
-    <h6 className="font-medium">探索性聚类接受 → marker · 两次独立记录</h6>
+  return <StageSection label="聚类接受与 marker 独立授权" title="探索性聚类接受 → marker · 两次独立记录">
     <p>接受只记录本地事实，不执行 R，也不代表科学认可。marker 比较每簇与其余所有细胞；不含细胞类型注释。</p>
     {error && <p role="alert">{error}</p>}
     {review?.blocked.map((text) => <p role="alert" key={text}>{text}</p>)}
@@ -221,5 +335,5 @@ export function MarkerReview({ sessionId, runId, filterAttemptId, pcaAttemptId, 
         </>}
       </div>
     })}
-  </section>
+  </StageSection>
 }

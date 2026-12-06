@@ -1,0 +1,140 @@
+"""桌面模型设置：读取预设、保存设置、热切换与测试连接的契约。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+from src.api.app import create_app
+from src.llm_settings import LlmSettingsStore
+from src.main import CellSpatioAgent
+from tests.unit.fakes import FakeAgent
+
+_AUTH = {"Authorization": "Bearer host-token"}
+
+
+def _client(tmp_path: Path, monkeypatch) -> tuple[TestClient, SimpleNamespace]:
+    """构造桌面客户端；设置文件放临时目录，避免污染用户数据。"""
+    monkeypatch.setenv("CELLSPATIO_DESKTOP", "1")
+    monkeypatch.setenv("CELLSPATIO_HOST_TOKEN", "host-token")
+    agent = FakeAgent()
+    agent.llm_settings_store = LlmSettingsStore(tmp_path / "llm.json")
+    agent.llm_configured = False
+    switched: list[tuple[str, str]] = []
+
+    def apply_llm(provider: str, model: str, base_url: str = "", api_key: str = "") -> None:
+        switched.append((provider, model))
+        agent.llm_model = model or "resolved"
+        agent.llm_configured = True
+
+    agent.apply_llm = apply_llm
+    return TestClient(create_app(agent)), SimpleNamespace(agent=agent, switched=switched)
+
+
+def test_llm_settings_expose_presets(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+
+    response = client.get("/api/llm/settings", headers=_AUTH)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["configured"] is False
+    providers = {preset["id"] for preset in body["presets"]}
+    assert {"zhipu", "openai", "deepseek", "custom"} <= providers
+    assert "api_key" not in body
+
+
+def test_llm_settings_save_switches_and_persists(tmp_path: Path, monkeypatch) -> None:
+    client, ctx = _client(tmp_path, monkeypatch)
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={"provider": "deepseek", "model": "deepseek-chat", "api_key": "sk-test"},
+    )
+
+    assert response.status_code == 200
+    assert ctx.switched == [("deepseek", "deepseek-chat")]
+    assert response.json()["configured"] is True
+    saved = LlmSettingsStore(tmp_path / "llm.json").get()
+    assert (saved.provider, saved.model) == ("deepseek", "deepseek-chat")
+    assert "sk-test" not in (tmp_path / "llm.json").read_text(encoding="utf-8")
+
+
+def test_llm_test_reports_failure_without_raising(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/llm/test",
+        headers=_AUTH,
+        json={"provider": "custom", "model": "m", "base_url": "", "api_key": "k"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is False
+    assert response.json()["error"]
+
+
+def test_llm_save_without_key_still_applies_and_persists_onboarding(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, ctx = _client(tmp_path, monkeypatch)
+
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={"provider": "openai", "model": "gpt-4o", "onboarded": True},
+    )
+
+    assert response.status_code == 200
+    assert ctx.switched == [("openai", "gpt-4o")]
+    saved = LlmSettingsStore(tmp_path / "llm.json").get()
+    assert saved.onboarded is True
+
+
+def test_llm_save_without_key_persists_selection_when_key_missing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, ctx = _client(tmp_path, monkeypatch)
+
+    def fail(provider: str, model: str, base_url: str = "", api_key: str = "") -> None:
+        raise ValueError("缺少 API Key")
+
+    ctx.agent.apply_llm = fail
+    response = client.put(
+        "/api/llm/settings",
+        headers=_AUTH,
+        json={"provider": "openai", "model": "gpt-4o", "onboarded": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["configured"] is False
+    saved = LlmSettingsStore(tmp_path / "llm.json").get()
+    assert (saved.provider, saved.model, saved.onboarded) == ("openai", "gpt-4o", True)
+
+
+def test_apply_llm_reuses_in_memory_key(monkeypatch) -> None:
+    """首次保存 Key 后未重启时，留空再保存应复用内存中的 Key。"""
+    agent = CellSpatioAgent.__new__(CellSpatioAgent)
+    agent.llm_api_key = "sk-memory"
+    for name in (
+        "intent_parser",
+        "r_script_generator",
+        "result_explainer",
+        "code_repairer",
+        "agent_runtime",
+    ):
+        setattr(agent, name, SimpleNamespace())
+    captured: list[str] = []
+
+    def fake_build(provider: str, model: str, base_url: str, api_key: str):
+        captured.append(api_key)
+        return object(), model or "resolved"
+
+    monkeypatch.setattr("src.main.build_llm_client", fake_build)
+    agent.apply_llm("openai", "gpt-4o", "https://api.openai.com/v1")
+
+    assert captured == ["sk-memory"]
+    assert agent.llm_configured is True

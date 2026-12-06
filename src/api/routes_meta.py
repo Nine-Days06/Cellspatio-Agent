@@ -20,11 +20,42 @@ from src.api.auth import (
 )
 from src.api.chat_service import soft_warn_for
 from src.api.deps import StoreDep
+from src.config import data_root
 from src.ui.session_store import SessionStore
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["meta"])
+
+
+@router.get("/status")
+def status(request: Request, store: StoreDep) -> dict[str, Any]:
+    """状态栏遥测：服务、模型、知识后端、磁盘与活动运行；探测失败按未知返回。"""
+    agent = request.app.state.agent
+    model = getattr(agent, "llm_model", None)
+    configured = bool(getattr(agent, "llm_configured", False))
+    settings_store = getattr(request.app.state, "knowledge_settings_store", None)
+    backend = settings_store.get().backend if settings_store is not None else None
+    try:
+        usage = shutil.disk_usage(data_root())
+        disk_free, disk_total = usage.free, usage.total
+    except OSError:
+        disk_free = disk_total = None
+    titles: list[str] = []
+    try:
+        titles = [row["title"] for row in store.list_sessions() if store.running_stage(row["id"])]
+    except Exception as exc:  # noqa: BLE001 - 遥测失败不影响状态栏
+        logger.warning("active runs probe failed: %s", exc)
+    return {
+        "service": "ok",
+        "model": model,
+        "model_configured": configured,
+        "knowledge_backend": backend,
+        "disk_free": disk_free,
+        "disk_total": disk_total,
+        "active_runs": len(titles),
+        "active_titles": titles,
+    }
 
 
 def _kb_stats(agent: Any) -> dict[str, Any]:

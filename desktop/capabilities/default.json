@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "CellSpatio main window",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

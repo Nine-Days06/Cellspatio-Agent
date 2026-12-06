@@ -7,11 +7,12 @@
 
 | 路径 | 职责 |
 |---|---|
-| `src/api/` | FastAPI 路由、应用工厂、SSE、会话锁、工作区中间件、登录/上传、受控阶段 HTTP 映射与桌面宿主 token/CORS 边界 |
+| `src/api/` | FastAPI 路由、应用工厂、SSE、会话锁、工作区中间件、登录/上传、受控阶段与阶段摘要 HTTP 映射、状态栏遥测、桌面宿主 token/CORS 边界与桌面 LLM 设置路由 |
 | `src/control/` | Agent 运行时、工具路由、技能、工作流、WRROC、快照、KG 记忆 |
 | `src/analysis/` | 受控单细胞固定工具、动态 R 脚本执行、产物与复核校验 |
 | `src/ui/` | SQLite 会话/工作区/账户存储、会话标题来源与自动命名（`session_title.py`）、确认流程、阶段生命周期、到期清理与占用管理 |
 | `src/knowledge/` | LightRAG 封装、PG 存储、知识导入与问答、Ollama 运行时；桌面本地 SQLite/FTS5 库、后端切换与远程令牌 |
+| `src/llm_settings.py` | 桌面/本地 LLM 供应商预设、客户端构造与 `llm.json` 持久化（不含密钥） |
 | `src/evidence/` | 本地证据卡、公共证据治理、账号与远程客户端 |
 | `src/public_api/` | 独立公共证据 HTTP 服务与无构建静态页 |
 | `src/data/` | GEO/KEGG/UniProt/Reactome/HPA fetcher、基因映射、10x 校验 |
@@ -36,6 +37,8 @@
 - 工作区身份只在 `src/api/auth.py` 的中间件解析；路由通过 `workspace_context()` 读，
   不自行读 cookie 或建临时工作区。访客上传入口是 `routes_upload.py`，管理账户仍走
   `routes_input.py` 的本地路径。
+- 桌面单用户（`CELLSPATIO_DESKTOP=1`）在中间件里直接挂唯一数据根（`kind=local`），
+  不建工作区、不做到期/配额；`AnalysisRoots` 以数据根为基、不再套 `data/` 子层。
 - 前端与后端的顶层键由契约测试交叉校验，改字段时两边一起改。
 
 ## 跨项目边界
