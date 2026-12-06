@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,6 +13,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { ApiError } from '@/lib/api'
+import { desktopInvoke, isDesktop } from '@/lib/host'
 
 /** 本地 10x 目录登记：不经过 LLM，QC 成功后由消息区接管后续人工 gate。 */
 export function LocalInputDialog({
@@ -28,6 +29,28 @@ export function LocalInputDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const lastDefault = useRef(defaultPath)
+  const desktop = isDesktop()
+
+  useEffect(() => {
+    function onDrop(event: Event) {
+      const [first] = (event as CustomEvent<string[]>).detail ?? []
+      if (!first) return
+      setPath(first)
+      setError(null)
+      setOpen(true)
+    }
+    window.addEventListener('cellspatio:drop', onDrop)
+    return () => window.removeEventListener('cellspatio:drop', onDrop)
+  }, [])
+
+  async function browse(kind: 'folder' | 'file') {
+    try {
+      const selected = await desktopInvoke<string | null>('pick_input', { kind })
+      if (selected) setPath(selected)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '无法打开文件选择器')
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -81,6 +104,16 @@ export function LocalInputDialog({
               placeholder="D:/data/pbmc3k/filtered_gene_bc_matrices/hg19"
               onChange={(event) => setPath(event.target.value)}
             />
+            {desktop && (
+              <div className="flex gap-2 pt-1">
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void browse('folder')}>
+                  选择目录
+                </Button>
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void browse('file')}>
+                  选择 CSV
+                </Button>
+              </div>
+            )}
           </label>
           <p className="text-xs text-muted-foreground">
             10x 目录需包含 matrix.mtx、barcodes.tsv 与 features.tsv（支持 .gz）。首次运行需加载

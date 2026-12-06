@@ -515,6 +515,7 @@ export function ChatPage() {
           hideStatus={stopping || slowHint}
           notice={notice}
           softWarn={softWarn}
+          projectId={currentSession?.project_id}
           onRetry={handleRetry}
           onStarter={(prompt) => { setInput(prompt); inputRef.current?.focus() }}
         />

@@ -373,7 +373,30 @@ python -m src.cli.replay <run_id>
 - 文献检索配置重排服务后会自动按相关性调整证据顺序，没有用户开关；未配置时保持检索原顺序。查询与候选片段会发往部署配置的重排服务；证据区会标明重排已应用、回退原因或未启用。
 - 没有 LLM/embedding 时，文献检索不可用；受控单细胞固定流程不受影响。
 
-### 7.2 文献同步与导入
+### 7.2 本地私有知识库（桌面）
+
+桌面主页的「本地知识库」可导入 PDF、DOCX、Markdown、TXT、CSV，单个文件不超过
+100 MB，库总量不超过 2 GB。文档按项目归属，可筛选、重试解析或删除；清空前会
+二次确认，确认后文档、片段和索引一并删除。扫描版 PDF 没有可提取文本时会标记失败。
+
+设置页可切换：
+
+- **本地资料库**：默认，只查本机导入内容；不上传文件。
+- **服务器文献库**：填写地址与 `kb_...` 令牌；令牌存入系统凭据库，不写入项目文件。
+- **关闭**：明确返回“知识检索已关闭”，不伪装成空结果。
+
+远程失败时直接报告未授权、限流或服务不可用，不会静默切回本地。回答中的证据区会
+标明来自「本地资料」还是「文献证据」；`[E1]` 编号可点击定位。
+
+服务端签发令牌：
+
+```bash
+python -m src.cli.knowledge_tokens create --name laptop --per-minute 60
+python -m src.cli.knowledge_tokens list
+python -m src.cli.knowledge_tokens revoke kt_...
+```
+
+### 7.3 文献同步与导入
 
 ```bash
 python sync_pubmed.py                 # 导出 pubmed-etl 结果 → 复制到 data/import/ → 增量导入
@@ -384,7 +407,7 @@ python sync_pubmed.py --reimport-all  # 忽略台账，全量重导
 已导入批次记录在 `data/import/import_ledger.json`；重复运行是空操作。pubmed-etl 的
 下载、解析和清洗命令见 [pubmed-etl/README.md](../../pubmed-etl/README.md)。
 
-### 7.3 知识库维护
+### 7.4 知识库维护
 
 ```bash
 python rebuild_kb.py                          # 清空主知识库并重建（保留 embedding 锁定文件）

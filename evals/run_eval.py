@@ -102,6 +102,8 @@ class _RecordingWM:
         cursor=None,
         sources_only=False,
         source_id=None,
+        include_run_memory=False,
+        all_projects=False,
     ):
         self.last = ("search_knowledge", {"query": query})
         return {

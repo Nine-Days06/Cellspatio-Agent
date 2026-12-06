@@ -14,6 +14,8 @@ import webbrowser
 
 import uvicorn
 
+from src.api.desktop import api_port, desktop_mode, should_open_browser
+
 logger = logging.getLogger(__name__)
 
 HOST = "127.0.0.1"
@@ -42,9 +44,16 @@ def main() -> None:
     from src.api.app import create_app
     from src.main import CellSpatioAgent
 
+    port = api_port(PORT)
     app = create_app(CellSpatioAgent())
-    _open_browser_later(f"http://{HOST}:{PORT}")
-    uvicorn.run(app, host=HOST, port=PORT)
+    if should_open_browser():
+        _open_browser_later(f"http://{HOST}:{port}")
+    if desktop_mode():
+        server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port))
+        app.state.desktop_shutdown = lambda: setattr(server, "should_exit", True)
+        server.run()
+        return
+    uvicorn.run(app, host=HOST, port=port)
 
 
 if __name__ == "__main__":

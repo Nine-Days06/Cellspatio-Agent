@@ -92,6 +92,8 @@ class EvalWorkflow:
         cursor: str | None = None,
         sources_only: bool = False,
         source_id: str | None = None,
+        include_run_memory: bool = False,
+        all_projects: bool = False,
     ) -> dict[str, Any]:
         """按用例返回证据、空结果或服务错误。"""
         self.calls.append(
@@ -104,6 +106,7 @@ class EvalWorkflow:
                     "cursor": cursor,
                     "sources_only": sources_only,
                     "source_id": source_id,
+                    "include_run_memory": include_run_memory,
                 },
             )
         )

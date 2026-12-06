@@ -10,6 +10,7 @@ import {
 import { QcEvidence } from '@/components/QcEvidence'
 import { MarkdownMessage } from '@/components/MarkdownMessage'
 import { ReasoningPanel } from '@/components/ReasoningPanel'
+import { SaveAnswerButton } from '@/components/SaveAnswerButton'
 import { SoftWarnBanner } from '@/components/SoftWarnBanner'
 import { ToolStatus, type ToolStatusEntry } from '@/components/ToolStatus'
 import { emptyReasoning, type ReasoningState } from '@/store/chat'
@@ -36,6 +37,8 @@ export interface MessageListProps {
   hideStatus?: boolean
   notice: { kind: 'info' | 'error'; text: string } | null
   softWarn: boolean
+  /** 当前会话所属项目；保存回答时用于知识库项目过滤。 */
+  projectId?: string | null
   /** 本轮思考状态；只在内存中展示，不进入消息正文。 */
   reasoning?: ReasoningState
   onToggleReasoning?: () => void
@@ -85,6 +88,7 @@ export function MessageList({
   hideStatus = false,
   notice,
   softWarn,
+  projectId,
   reasoning = NO_REASONING,
   onToggleReasoning = noop,
   onRetry,
@@ -106,17 +110,29 @@ export function MessageList({
 
   /** 活动气泡完成后改由消息渲染；两边共用同一 key，落历史时不重新挂载。 */
   /** 历史与活动气泡放进同一数组，活动气泡独占一个常量 key。 */
-  const bubbles: ReactNode[] = messages.map((message) => {
+  const bubbles: ReactNode[] = messages.map((message, index) => {
     const messageReasoning =
       message.role === 'assistant' &&
       hasReasoning &&
       message.id === reasoning.messageId
     const knowledge = message.results?.knowledge_evidence
+    const question =
+      message.role === 'assistant'
+        ? messages
+            .slice(0, index)
+            .reverse()
+            .find((item) => item.role === 'user')?.content
+        : undefined
     const empty =
       !message.content.trim() &&
       !hasContent(message) &&
       !messageReasoning &&
       message.role === 'assistant'
+    const knowledgeEmpty =
+      knowledge !== undefined &&
+      knowledge.evidence.length === 0 &&
+      knowledge.sources.length === 0 &&
+      knowledge.claims.length === 0
     const fresh = historyReady && message.role === 'user' && message.id < 0
     return (
       <Bubble
@@ -173,7 +189,22 @@ export function MessageList({
             {message.results?.qc_artifacts && <QcEvidence results={message.results} sessionId={message.session_id} onRecorded={onQcRecorded} />}
             {/* 旧会话兼容：新消息一律使用 results.knowledge_evidence。 */}
             {message.results?.knowledge_qa && <KnowledgeAnswer data={message.results.knowledge_qa} text={message.content} />}
-            {knowledge && <KnowledgeEvidence data={knowledge} messageId={message.id} />}
+            {knowledge && (
+              <KnowledgeEvidence
+                data={knowledge}
+                messageId={message.id}
+                question={question}
+                answer={message.content}
+                projectId={projectId}
+              />
+            )}
+            {(!knowledge || knowledgeEmpty) && !empty && (
+              <SaveAnswerButton
+                question={question}
+                answer={message.content}
+                projectId={projectId}
+              />
+            )}
           </>
         ) : (
           <div className="whitespace-pre-wrap text-sm">{message.content}</div>

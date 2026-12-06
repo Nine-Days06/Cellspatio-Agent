@@ -11,7 +11,8 @@
 | `web/src/pages/HomePage.tsx` | 首页：登录 / 试用 / 进入工作区；试用会先确认放弃现有临时数据 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
 | `web/src/pages/ChatPage.tsx` | 对话主页面 |
-| `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace` 三页切换与 popstate |
+| `web/src/pages/KnowledgePage.tsx` | 桌面本地知识库：文档统计/筛选/导入/重试/删除、清空确认、local/remote/off 设置 |
+| `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace`、`/knowledge` 切换与 popstate |
 | `web/src/components/UploadDialog.tsx` | 临时访客上传 CSV / 10x zip，前端只挡单文件 100 MB |
 | `web/src/components/` | 会话、确认卡、阶段复核、图表、Markdown 等交互组件 |
 | `web/src/components/ReasoningPanel.tsx` | 统一思考条：进行中指示、字数、预览、展开回看与耗时 |

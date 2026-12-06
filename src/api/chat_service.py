@@ -202,6 +202,7 @@ def run_turn(
         "downloaded_assets": session.get("downloaded_assets") or [],
         "last_user_input": prompt,
         "session_id": session_id,
+        "project_id": session.get("project_id"),
     }
     workspace = store.get_workspace(store.workspace_id) if store.workspace_id else None
     if workspace and workspace.get("kind") == "ephemeral":

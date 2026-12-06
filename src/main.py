@@ -19,9 +19,18 @@ from src.control.workflow_manager import WorkflowManager
 from src.control.workflow_recorder import WorkflowRecorder
 from src.data.registry import FetcherRegistry
 from src.data.storage import FetcherStorage
+from src.knowledge.backend import (
+    LocalKnowledgeSearchBackend,
+    OffKnowledgeSearchBackend,
+    RemoteKnowledgeSearchBackend,
+    SelectableKnowledgeSearchBackend,
+    ServerKnowledgeSearchBackend,
+)
 from src.knowledge.knowledge_builder import KnowledgeBuilder
 from src.knowledge.lightrag_client import LightRAGClient
 from src.knowledge.llm_factory import build_embedding_func, build_llm_func
+from src.knowledge.local_library import LocalKnowledgeLibrary, default_library_path
+from src.knowledge.settings import KnowledgeSettingsStore
 from src.skills.loader import SkillLoader
 from src.skills.registry import SkillRegistry
 from src.ui.analysis_roots import AnalysisRoots
@@ -109,6 +118,24 @@ class CellSpatioAgent:
             working_dir=self.config.get("knowledge_dir", "./knowledge_base"),
             config=lightrag_config,
         )
+        self.server_knowledge_backend = ServerKnowledgeSearchBackend(self.knowledge_client)
+        self.knowledge_library: LocalKnowledgeLibrary | None = None
+        if is_local_mode():
+            try:
+                self.knowledge_library = LocalKnowledgeLibrary(default_library_path())
+            except Exception as exc:  # noqa: BLE001 - 本地库故障不应阻断分析
+                logger.warning("local knowledge library init failed: %s", exc)
+        self.knowledge_settings_store = KnowledgeSettingsStore()
+        backends = {
+            "server": self.server_knowledge_backend,
+            "off": OffKnowledgeSearchBackend(),
+        }
+        if self.knowledge_library is not None:
+            backends["local"] = LocalKnowledgeSearchBackend(self.knowledge_library)
+        backends["remote"] = RemoteKnowledgeSearchBackend(self.knowledge_settings_store)
+        self.knowledge_backend = SelectableKnowledgeSearchBackend(
+            self.knowledge_settings_store.settings, backends
+        )
         self.r_executor = RExecutor()
         self.visualizer = Visualizer()
         self.r_script_generator = RScriptGenerator(llm_client=llm_client, model=llm_model)
@@ -166,6 +193,10 @@ class CellSpatioAgent:
             workflow_recorder=self.workflow_recorder,
             kg_query=kg_query,
             analysis_roots=self.analysis_roots,
+            knowledge_backend=self.knowledge_backend,
+            run_summary_sink=self.knowledge_library.add_run_summary
+            if self.knowledge_library
+            else None,
         )
 
         # 技能随安装目录走；repo_root 在客户端模式下是数据目录，不能用来找代码

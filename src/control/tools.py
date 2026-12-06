@@ -177,6 +177,20 @@ SEARCH_KNOWLEDGE_SCHEMA: dict[str, Any] = {
                         "preceding source list; pass the page's next_cursor when continuing."
                     ),
                 },
+                "include_run_memory": {
+                    "type": "boolean",
+                    "description": (
+                        "Include local analysis run summaries in the search. Default false; only "
+                        "set it when the user explicitly asks about past runs."
+                    ),
+                },
+                "all_projects": {
+                    "type": "boolean",
+                    "description": (
+                        "Search every local project instead of the current session's project. "
+                        "Only set it when the user asks to search all projects."
+                    ),
+                },
             },
             "required": ["query"],
         },

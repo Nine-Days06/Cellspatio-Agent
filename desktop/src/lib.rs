@@ -1,0 +1,662 @@
+mod prefs;
+mod sidecar;
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use prefs::{path_within, read as read_prefs, resolve_data_dir, write as write_prefs, Prefs};
+use serde_json::json;
+use sidecar::{
+    find_python, free_port, new_token, python_candidates, LaunchSpec, SidecarManager, SidecarStatus,
+};
+use tauri::menu::MenuBuilder;
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+pub struct DesktopState {
+    manager: Arc<SidecarManager>,
+}
+
+#[tauri::command]
+fn sidecar_status(state: State<DesktopState>) -> SidecarStatus {
+    state.manager.status()
+}
+
+#[tauri::command]
+fn restart_sidecar(state: State<DesktopState>) -> Result<SidecarStatus, String> {
+    state.manager.start()?;
+    Ok(state.manager.status())
+}
+
+#[tauri::command]
+fn shutdown_sidecar(state: State<DesktopState>) {
+    state.manager.stop();
+}
+
+#[tauri::command]
+fn desktop_paths(state: State<DesktopState>) -> serde_json::Value {
+    json!({
+        "dataDir": state.manager.data_dir().display().to_string(),
+        "logsDir": state.manager.log_dir().display().to_string(),
+    })
+}
+
+fn hidden_command(program: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command
+}
+
+fn command_text(command: &mut std::process::Command) -> Option<String> {
+    let output = command.output().ok()?;
+    let text = if output.stdout.is_empty() {
+        String::from_utf8_lossy(&output.stderr)
+    } else {
+        String::from_utf8_lossy(&output.stdout)
+    };
+    Some(text.trim().to_string())
+}
+
+fn runtime_snapshot(spec: LaunchSpec) -> serde_json::Value {
+    let python_ok = spec.python.is_file();
+    let r_home = spec.r_home.as_ref();
+    let rscript = r_home.map(|home| home.join("bin").join("Rscript.exe"));
+    let python_version = python_ok
+        .then(|| command_text(hidden_command(&spec.python).arg("--version")))
+        .flatten()
+        .map(|text| text.trim_start_matches("Python ").to_string());
+    let seurat_version = rscript.as_ref().and_then(|path| {
+        path.is_file().then(|| {
+            command_text(
+                hidden_command(path).args(["-e", "cat(as.character(packageVersion('Seurat')))"]),
+            )
+            .filter(|text| text.chars().next().is_some_and(|ch| ch.is_ascii_digit()))
+        })?
+    });
+    json!({
+        "python": {
+            "path": spec.python.display().to_string(),
+            "present": python_ok,
+            "version": python_version,
+        },
+        "r": {
+            "path": rscript.as_ref().map(|path| path.display().to_string()),
+            "present": rscript.as_ref().is_some_and(|path| path.is_file()),
+            "seurat": seurat_version,
+        },
+        "requirements": "Python 3.13、R 4.6.1、Seurat 5.6.0",
+    })
+}
+
+#[tauri::command]
+async fn runtime_report(state: State<'_, DesktopState>) -> Result<serde_json::Value, String> {
+    let spec = state.manager.spec();
+    tauri::async_runtime::spawn_blocking(move || runtime_snapshot(spec))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 生成可粘贴的支持信息；不包含宿主令牌或模型密钥。
+#[tauri::command]
+async fn diagnostics(state: State<'_, DesktopState>) -> Result<String, String> {
+    let manager = Arc::clone(&state.manager);
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = runtime_snapshot(manager.spec());
+        let status = manager.status();
+        format!(
+            "CellSpatio {}\n数据目录: {}\n日志目录: {}\n端口: {}\nsidecar: {}\nPython: {} ({})\nRscript: {}\nSeurat: {}\n最后日志:\n{}",
+            env!("CARGO_PKG_VERSION"),
+            manager.data_dir().display(),
+            manager.log_dir().display(),
+            status.port,
+            if status.running { "running" } else { "stopped" },
+            snapshot["python"]["version"].as_str().unwrap_or("unknown"),
+            snapshot["python"]["path"].as_str().unwrap_or("missing"),
+            snapshot["r"]["path"].as_str().unwrap_or("missing"),
+            snapshot["r"]["seurat"].as_str().unwrap_or("missing"),
+            status.log_tail.join("\n"),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+fn prefs_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|path| path.join("desktop.json"))
+        .map_err(|error| error.to_string())
+}
+
+fn save_data_dir(app: &tauri::AppHandle, path: PathBuf) -> Result<(), String> {
+    let prefs = Prefs {
+        data_dir: Some(path),
+    };
+    write_prefs(&prefs_path(app)?, &prefs).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn pick_data_dir(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = folder.into_path().map_err(|error| error.to_string())?;
+    let canonical = path.canonicalize().unwrap_or(path);
+    std::fs::create_dir_all(&canonical).map_err(|error| error.to_string())?;
+    save_data_dir(&app, canonical.clone())?;
+    Ok(Some(canonical.display().to_string()))
+}
+
+#[tauri::command]
+fn pick_input(app: tauri::AppHandle, kind: String) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let path = if kind == "file" {
+        app.dialog().file().blocking_pick_file()
+    } else {
+        app.dialog().file().blocking_pick_folder()
+    };
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|error| error.to_string())?;
+    let canonical = path.canonicalize().unwrap_or(path);
+    Ok(Some(canonical.display().to_string()))
+}
+
+#[tauri::command]
+fn open_data_dir(state: State<DesktopState>) -> Result<(), String> {
+    open_directory(&state.manager.data_dir())
+}
+
+#[tauri::command]
+fn open_logs(state: State<DesktopState>) -> Result<(), String> {
+    open_directory(&state.manager.log_dir())
+}
+
+#[tauri::command]
+fn reveal_path(state: State<DesktopState>, path: String) -> Result<(), String> {
+    let target = PathBuf::from(path);
+    let data_dir = state.manager.data_dir();
+    let log_dir = state.manager.log_dir();
+    if !path_within(&data_dir, &target) && !path_within(&log_dir, &target) {
+        return Err("只能定位数据目录或日志目录内的路径".to_string());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,\"{}\"", target.display()))
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        Err("仅支持 Windows".to_string())
+    }
+}
+
+fn knowledge_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new("CellSpatioKnowledge", "remote-token").map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_knowledge_token(token: String) -> Result<(), String> {
+    knowledge_entry()?
+        .set_password(&token)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn load_knowledge_token() -> Result<Option<String>, String> {
+    match knowledge_entry()?.get_password() {
+        Ok(token) => Ok(Some(token)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+fn clear_knowledge_token() -> Result<(), String> {
+    match knowledge_entry()?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn open_directory(path: &Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Err(format!("目录不存在：{}", path.display()));
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("仅支持 Windows".to_string())
+    }
+}
+
+fn resolve_spec(app: &tauri::AppHandle, port: u16, token: String) -> Result<LaunchSpec, String> {
+    let resource_dir = app.path().resource_dir().ok();
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(Path::to_path_buf)
+        .expect("desktop crate must live under the repository root");
+    let app_root = std::env::var_os("CELLSPATIO_APP_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if cfg!(debug_assertions) {
+                repo_root.clone()
+            } else {
+                resource_dir
+                    .clone()
+                    .unwrap_or_else(|| repo_root.clone())
+                    .join("app")
+            }
+        });
+    let candidates = python_candidates(&app_root, resource_dir.as_deref());
+    let python = std::env::var_os("CELLSPATIO_PYTHON")
+        .map(PathBuf::from)
+        .or_else(|| find_python(&candidates))
+        .or_else(|| candidates.into_iter().next())
+        .ok_or_else(|| "缺少 Python 运行时".to_string())?;
+    let stored = prefs_path(app)
+        .ok()
+        .map(|path| read_prefs(&path).data_dir)
+        .flatten();
+    let default_data_dir = app
+        .path()
+        .app_local_data_dir()
+        .map(|path| path.join("data"))
+        .map_err(|error| error.to_string())?;
+    let data_dir = resolve_data_dir(
+        std::env::var_os("CELLSPATIO_HOME").map(PathBuf::from),
+        stored,
+        default_data_dir,
+    );
+    let r_home = std::env::var_os("R_HOME").map(PathBuf::from).or_else(|| {
+        resource_dir
+            .map(|root| root.join("runtime").join("R"))
+            .filter(|path| path.join("bin").join("Rscript.exe").is_file())
+    });
+    Ok(LaunchSpec {
+        python,
+        app_root,
+        data_dir: data_dir.clone(),
+        log_path: data_dir.join("logs").join("desktop.log"),
+        r_home,
+        args: Vec::new(),
+        port,
+        token,
+    })
+}
+
+fn bridge_script(port: u16, token: &str) -> String {
+    let host = json!({
+        "apiBase": format!("http://127.0.0.1:{port}"),
+        "token": token,
+        "startup": true,
+    });
+    format!("window.__CELLSPATIO_HOST__ = Object.freeze({host});")
+}
+
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .invoke_handler(tauri::generate_handler![
+            sidecar_status,
+            restart_sidecar,
+            shutdown_sidecar,
+            desktop_paths,
+            runtime_report,
+            diagnostics,
+            pick_data_dir,
+            pick_input,
+            open_data_dir,
+            open_logs,
+            reveal_path,
+            save_knowledge_token,
+            load_knowledge_token,
+            clear_knowledge_token
+        ])
+        .setup(|app| {
+            let port = free_port().map_err(std::io::Error::other)?;
+            let token = new_token();
+            let spec =
+                resolve_spec(app.handle(), port, token.clone()).map_err(std::io::Error::other)?;
+            let manager = Arc::new(SidecarManager::new(spec));
+            app.manage(DesktopState {
+                manager: manager.clone(),
+            });
+            let menu = MenuBuilder::new(app)
+                .text("open_data", "打开数据目录")
+                .text("open_logs", "查看日志")
+                .text("check_updates", "检查更新")
+                .text("about", "About")
+                .text("quit", "退出")
+                .build()?;
+            app.set_menu(menu)?;
+            app.on_menu_event(|app, event| {
+                use tauri_plugin_dialog::DialogExt;
+
+                let state = app.state::<DesktopState>();
+                match event.id().0.as_str() {
+                    "open_data" => {
+                        let _ = open_directory(&state.manager.data_dir());
+                    }
+                    "open_logs" => {
+                        let _ = open_directory(&state.manager.log_dir());
+                    }
+                    "check_updates" => {
+                        let _ = app
+                            .dialog()
+                            .message("当前版本未配置更新通道，请从发布页获取新版本。")
+                            .title("检查更新")
+                            .blocking_show();
+                    }
+                    "about" => {
+                        let snapshot = runtime_snapshot(state.manager.spec());
+                        let text = format!(
+                            "CellSpatio {}\nPython: {}\nRscript: {}\nSeurat: {}\n更新通道: 未配置",
+                            env!("CARGO_PKG_VERSION"),
+                            snapshot["python"]["version"].as_str().unwrap_or("unknown"),
+                            snapshot["r"]["path"].as_str().unwrap_or("missing"),
+                            snapshot["r"]["seurat"].as_str().unwrap_or("missing"),
+                        );
+                        let _ = app
+                            .dialog()
+                            .message(text)
+                            .title("About CellSpatio")
+                            .blocking_show();
+                    }
+                    "quit" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.close();
+                        }
+                    }
+                    _ => {}
+                }
+            });
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .title("CellSpatio")
+                .inner_size(1280.0, 860.0)
+                .initialization_script(bridge_script(port, &token))
+                .build()?;
+            if manager.spec().python.is_file() {
+                std::thread::spawn(move || {
+                    manager.log_event("starting sidecar");
+                    if let Err(error) = manager
+                        .start()
+                        .and_then(|()| manager.wait_healthy(Duration::from_secs(90)))
+                    {
+                        manager.log_event(&format!("sidecar failed: {error}"));
+                        manager.set_error(error);
+                    } else {
+                        manager.log_event("sidecar ready");
+                    }
+                });
+            } else {
+                let error = format!(
+                    "缺少 Python 运行时。请重新安装 CellSpatio，或设置 CELLSPATIO_PYTHON。候选：{:?}",
+                    python_candidates(&manager.spec().app_root, None)
+                );
+                manager.log_event(&error);
+                manager.set_error(error);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                let manager = &window.state::<DesktopState>().manager;
+                if manager.active_run_count() > 0 && !confirm_exit() {
+                    api.prevent_close();
+                }
+            }
+            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                let paths: Vec<String> = paths
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect();
+                if !paths.is_empty() {
+                    let _ = window.emit("cellspatio://drop", paths);
+                }
+            }
+            _ => {}
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to build CellSpatio desktop application");
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            let manager = &app.state::<DesktopState>().manager;
+            manager.log_event("application exit");
+            manager.stop();
+        }
+    });
+}
+
+#[cfg(windows)]
+fn confirm_exit() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
+    };
+    let text: Vec<u16> = "有分析正在运行。仍要退出并终止本地服务吗？\0"
+        .encode_utf16()
+        .collect();
+    let title: Vec<u16> = "CellSpatio\0".encode_utf16().collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONWARNING,
+        ) == IDYES
+    }
+}
+
+#[cfg(not(windows))]
+fn confirm_exit() -> bool {
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        io::Write,
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn bridge_script_carries_base_token_and_startup() {
+        let script = bridge_script(9123, "secret-token");
+        assert!(script.contains("\"apiBase\":\"http://127.0.0.1:9123\""));
+        assert!(script.contains("\"token\":\"secret-token\""));
+        assert!(script.contains("\"startup\":true"));
+    }
+
+    #[test]
+    fn token_is_hex_and_per_call() {
+        let first = new_token();
+        let second = new_token();
+        assert_eq!(first.len(), 64);
+        assert!(first.chars().all(|ch| ch.is_ascii_hexdigit()));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn free_port_is_loopback_and_nonzero() {
+        let port = free_port().unwrap();
+        assert!(port > 0);
+    }
+
+    #[test]
+    fn find_python_prefers_first_existing_candidate() {
+        let root = std::env::temp_dir().join(format!("cellspatio-python-{}", std::process::id()));
+        let first = root.join("first.exe");
+        let second = root.join("second.exe");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&second, b"x").unwrap();
+        assert_eq!(
+            find_python(&[first.clone(), second.clone()]),
+            Some(second.clone())
+        );
+        fs::write(&first, b"x").unwrap();
+        assert_eq!(find_python(&[first.clone(), second]), Some(first));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn python_candidates_cover_portable_runtime() {
+        let candidates = python_candidates(Path::new("app"), Some(Path::new("resource")));
+        assert!(candidates
+            .iter()
+            .any(|path| path.ends_with("runtime/python/python.exe")));
+        assert!(candidates.iter().any(|path| path.starts_with("resource")));
+    }
+
+    #[test]
+    fn command_injects_desktop_environment() {
+        let spec = LaunchSpec {
+            python: PathBuf::from("python.exe"),
+            app_root: PathBuf::from("app"),
+            data_dir: PathBuf::from("data"),
+            log_path: PathBuf::from("data/logs/desktop.log"),
+            r_home: Some(PathBuf::from("runtime/R")),
+            args: Vec::new(),
+            port: 9123,
+            token: "secret".to_string(),
+        };
+        let command = spec.command();
+        let envs: Vec<_> = command
+            .get_envs()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.map(|value| value.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(envs.contains(&("CELLSPATIO_DESKTOP".into(), Some("1".into()))));
+        assert!(envs.contains(&("CELLSPATIO_LOCAL".into(), Some("1".into()))));
+        assert!(envs.contains(&("CELLSPATIO_PORT".into(), Some("9123".into()))));
+        assert!(envs.contains(&("CELLSPATIO_HOST_TOKEN".into(), Some("secret".into()))));
+        assert!(envs.contains(&("R_HOME".into(), Some("runtime/R".into()))));
+    }
+
+    fn test_python() -> Option<PathBuf> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()?
+            .to_path_buf();
+        find_python(&python_candidates(&root, None))
+    }
+
+    fn fake_spec(python: PathBuf, args: Vec<String>, data_dir: PathBuf) -> LaunchSpec {
+        LaunchSpec {
+            python,
+            app_root: data_dir.clone(),
+            log_path: data_dir.join("logs").join("desktop.log"),
+            data_dir,
+            r_home: None,
+            args,
+            port: free_port().unwrap(),
+            token: "smoke".to_string(),
+        }
+    }
+
+    #[test]
+    fn wait_healthy_reports_early_exit() {
+        let Some(python) = test_python() else {
+            return;
+        };
+        let data = std::env::temp_dir().join(format!("cellspatio-early-{}", std::process::id()));
+        let manager = SidecarManager::new(fake_spec(
+            python,
+            vec!["-c".into(), "import sys; sys.exit(3)".into()],
+            data,
+        ));
+        manager.start().unwrap();
+        let error = manager
+            .wait_healthy(Duration::from_secs(3))
+            .expect_err("exited child must not become healthy");
+        assert!(error.contains("已退出"), "{error}");
+        manager.stop();
+    }
+
+    #[test]
+    fn stop_requests_graceful_shutdown() {
+        let Some(python) = test_python() else {
+            return;
+        };
+        let data = std::env::temp_dir().join(format!("cellspatio-stop-{}", std::process::id()));
+        let script = r#"
+import http.server, sys, threading
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers()
+    def do_POST(self):
+        self.send_response(200); self.end_headers()
+        threading.Thread(target=self.server.shutdown).start()
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+"#;
+        let port = free_port().unwrap();
+        let mut spec = fake_spec(
+            python,
+            vec!["-c".into(), script.into(), port.to_string()],
+            data,
+        );
+        spec.port = port;
+        let manager = SidecarManager::new(spec);
+        manager.start().unwrap();
+        manager.wait_healthy(Duration::from_secs(10)).unwrap();
+        manager.stop();
+        assert!(!sidecar::health_ok(port));
+    }
+
+    #[test]
+    fn health_ok_accepts_200() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 256];
+            let _ = std::io::Read::read(&mut stream, &mut request);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !sidecar::health_ok(port) {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
+        handle.join().unwrap();
+    }
+}

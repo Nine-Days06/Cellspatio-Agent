@@ -1282,6 +1282,41 @@ def test_query_memory_without_kg_query_returns_error():
     assert result["type"] == "memory_response"
 
 
+def test_query_memory_uses_local_run_summaries():
+    """无 kg_query 时只搜本地运行摘要，不混入普通文档。"""
+    from src.knowledge import qa
+
+    class FakeLocal:
+        def __init__(self) -> None:
+            self.request = None
+
+        def search(self, request, *, reranker=None):
+            self.request = request
+            return qa.EvidenceRetrieval(
+                evidence=[{"content": "上次单细胞聚类 resolution=0.8"}],
+                sources=[],
+                untraceable=0,
+                config={"corpus": "local"},
+            )
+
+    local = FakeLocal()
+    manager = WorkflowManager(
+        intent_parser=FakeIntent(parse_return={}, extract_params_return={}),
+        knowledge_client=MockKnowledgeClient(),
+        r_executor=MockRExecutor(),
+        visualizer=MockVisualizer(),
+        r_script_generator=MockRScriptGenerator(),
+        knowledge_backend=type("Backends", (), {"backends": {"local": local}})(),
+    )
+
+    result = manager.query_memory_for_agent("上次聚类参数", {"project_id": "p1"})
+
+    assert result["status"] == "success"
+    assert "resolution=0.8" in result["response"]
+    assert local.request.run_memory_only is True
+    assert local.request.project_id == "p1"
+
+
 class SpyRecorder:
     """记录 start/step/finish 调用：不触盘、不建快照、不写 KG。"""
 

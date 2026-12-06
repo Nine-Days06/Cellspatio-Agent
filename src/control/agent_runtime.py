@@ -66,6 +66,8 @@ PUBLIC_EVIDENCE_FIELDS = (
     "url",
     "kind",
     "source_id",
+    "locator",
+    "truncated",
     "content",
 )
 PUBLIC_SOURCE_FIELDS = (
@@ -88,6 +90,8 @@ KNOWLEDGE_PAYLOAD_EVIDENCE_FIELDS = (
     "url",
     "kind",
     "source_id",
+    "locator",
+    "truncated",
     "content",
 )
 KNOWLEDGE_PAYLOAD_SOURCE_FIELDS = (
@@ -135,6 +139,7 @@ class _KnowledgeTrace:
     coverage_message: str = ""
     source_id: str = ""
     rerank_status: str = ""
+    corpus: str = ""
 
     def absorb(self, result: dict[str, Any], query: str) -> None:
         """记录一次检索结果；失败时只标记不可用，不把错误当空证据。"""
@@ -151,6 +156,7 @@ class _KnowledgeTrace:
         self.coverage_message = str(result.get("coverage_message") or "")
         self.source_id = str(result.get("source_id") or "")
         self.rerank_status = str(result.get("rerank_status") or "")
+        self.corpus = str(result.get("corpus") or self.corpus)
 
     def paging(self) -> dict[str, Any]:
         """返回最近一次检索的分页与覆盖元数据。"""
@@ -160,6 +166,7 @@ class _KnowledgeTrace:
             "next_cursor": self.next_cursor,
             "coverage_message": self.coverage_message,
             "source_id": self.source_id,
+            "corpus": self.corpus,
         }
         if self.rerank_status:
             paging["rerank_status"] = self.rerank_status
@@ -1016,6 +1023,8 @@ class AgentRuntime:
                 cursor=args.get("cursor"),
                 sources_only=bool(args.get("sources_only")),
                 source_id=args.get("source_id"),
+                include_run_memory=bool(args.get("include_run_memory")),
+                all_projects=bool(args.get("all_projects")),
             )
         if name == "query_memory":
             return wm.query_memory_for_agent(args.get("query", user_input), context)

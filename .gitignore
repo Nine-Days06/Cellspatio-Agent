@@ -33,6 +33,7 @@ data/cache/
 data/raw/
 data/import/
 data/analysis/
+data/knowledge/
 data/lineage.jsonl
 knowledge_base/
 knowledge_base_methods/
@@ -87,3 +88,7 @@ web/node_modules/
 web/dist/
 web/test-results/
 web/playwright-report/
+
+# Tauri 桌面壳构建产物
+desktop/target/
+desktop/gen/

@@ -16,6 +16,17 @@ describe('LocalInputDialog', () => {
     expect(screen.getByLabelText('本地数据目录')).toHaveValue('D:/data/project')
   })
 
+  it('把拖入的文件路径填入并打开对话框', async () => {
+    render(<LocalInputDialog onSubmit={vi.fn()} />)
+
+    window.dispatchEvent(
+      new CustomEvent('cellspatio:drop', { detail: ['D:/研究 数据/pbmc3k'] }),
+    )
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByLabelText('本地数据目录')).toHaveValue('D:/研究 数据/pbmc3k')
+  })
+
   it('切换项目后重新打开会刷新预填路径', () => {
     const { rerender } = render(
       <LocalInputDialog onSubmit={vi.fn()} defaultPath="D:/data/a" />,

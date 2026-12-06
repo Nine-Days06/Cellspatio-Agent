@@ -113,6 +113,9 @@ export interface ChatKnowledgeEvidence {
   url?: string
   kind?: string
   source_id?: string
+  /** 本地文档中的片段位置（如字符区间/页码）。 */
+  locator?: string
+  truncated?: boolean
 }
 
 export interface ChatKnowledgeSource {
@@ -157,6 +160,8 @@ export interface ChatKnowledgeResult {
     | 'partial'
     | 'fallback_timeout'
     | 'fallback_error'
+  /** 本次检索实际命中本地资料或服务器共享文献库。 */
+  corpus?: 'local' | 'server'
 }
 
 export interface KnowledgeQAClaim {
@@ -601,4 +606,29 @@ export interface DataCardPayload {
   candidates: DataCandidate[]
   query: string
   message: string
+}
+
+export interface KnowledgeDocument {
+  doc_id: string
+  title: string
+  source_kind: 'document' | 'saved_answer' | 'run_summary'
+  project_id: string | null
+  status: 'ready' | 'failed'
+  error: string
+  size_bytes: number
+  mime_type?: string
+  created_at: string
+  indexed_at?: string
+  updated_at: string
+}
+
+export interface KnowledgeLibraryView {
+  documents: KnowledgeDocument[]
+  stats: { documents: number; ready: number; bytes: number; max_bytes: number }
+}
+
+export interface KnowledgeSettingsView {
+  backend: 'local' | 'remote' | 'off' | 'server'
+  remote_url: string
+  has_token: boolean
 }
