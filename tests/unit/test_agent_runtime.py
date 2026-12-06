@@ -869,7 +869,11 @@ def test_discussion_blocks_execution_tools(monkeypatch):
     assert wm.calls == []
     assert [schema["function"]["name"] for schema in llm.calls[0]["tools"]] == ["search_knowledge"]
     assert llm.calls[1]["tool_choice"] == "none"
-    assert "只读方法讨论" in llm.calls[0]["messages"][0]["content"]
+    system = llm.calls[0]["messages"][0]["content"]
+    assert "只读方法讨论" in system
+    assert "找簇 marker" in system
+    assert "条件差异" in system
+    assert "[E#]" in system
     assert [message["role"] for message in llm.calls[1]["messages"][-3:]] == [
         "assistant",
         "tool",
@@ -903,6 +907,57 @@ def test_discussion_without_llm_does_not_fall_back():
 
     assert result["status"] == "error"
     assert "只读讨论模式不可用" in result["message"]
+
+
+def test_public_discussion_query_strips_local_details():
+    from src.control.agent_runtime import (
+        PUBLIC_DISCUSSION_QUERY_FALLBACK,
+        public_discussion_query,
+    )
+
+    query = public_discussion_query(
+        "比较 D:/project/sample_01.csv 中 donor 12 的 pseudobulk 差异方法"
+    )
+
+    assert "D:/project" not in query
+    assert "sample_01.csv" not in query
+    assert "donor 12" not in query
+    assert "pseudobulk" in query
+    assert public_discussion_query("C:/Users/me/private.h5ad") == PUBLIC_DISCUSSION_QUERY_FALLBACK
+
+
+def test_discussion_remote_search_redacts_query(monkeypatch):
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response(
+                "search_knowledge",
+                {"query": "D:/data/sample_07.csv 的 pseudobulk 方法"},
+            ),
+            _text_response("基于 [E1] 的方法讨论"),
+        ]
+    )
+    wm = FakeWM(
+        {
+            "search_knowledge": {
+                "status": "success",
+                "type": "knowledge_evidence",
+                "evidence": [{"evidence_id": "E1", "content": "x"}],
+                "sources": [],
+                "evidence_count": 1,
+                "continue_tool_loop": True,
+            }
+        }
+    )
+    wm.knowledge_backend = SimpleNamespace(settings=SimpleNamespace(backend="remote"))
+    runtime, wm = _make_runtime(llm, wm)
+
+    runtime.execute("比较两组", discussion=True)
+
+    query = wm.calls[0][1]["query"]
+    assert "D:/data" not in query
+    assert "sample_07.csv" not in query
+    assert "pseudobulk" in query
 
 
 def test_router_none_keeps_system_prompt_unchanged():

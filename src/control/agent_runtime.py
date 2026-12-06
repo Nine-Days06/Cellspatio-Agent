@@ -59,12 +59,36 @@ CITATION_RETRY_NOTE = (
 )
 DISCUSSION_SYSTEM_NOTE = (
     "\n\n## 本轮模式：只读方法讨论\n"
-    "只能检索文献并回答方法问题；不得调用执行类工具，"
-    "不得生成分析脚本或运行分析。回答须区分文献事实、推断与仍待核对的信息。"
+    "只进行方法讨论，不执行分析，也不生成或改写分析脚本。\n"
+    "- 先判断用户要区分细胞亚群（找簇 marker），还是比较同一细胞类型在不同条件下的表达；"
+    "二者不能混用。\n"
+    "- 条件差异至少需要比较目标、独立实验单位及每组数目、配对或关键混杂、数据形态和"
+    "样本/细胞类型标注。优先追问最影响判断的缺口；信息足够时直接给出建议。\n"
+    "- 建议须说明适用条件、限制和下一步需要核对的事实；可给首选、条件备选或当前不适用，"
+    "并解释理由。\n"
+    "- 细胞数和技术重复不是独立样本数；同一文献命中数量不代表推荐强度。单组无独立重复、"
+    "只有技术重复、或分组与批次完全混杂时，明确说明能支持与不能支持的推断。\n"
+    "- 每个关键方法判断都要用本轮检索到的 [E#] 支撑，并区分文献事实、对当前设计的推断、"
+    "仍待核对的信息；来源有分歧时说明各自条件。\n"
+    "- 检索词只写公开的方法和设计术语；不要包含项目名、样本标识、路径、结果或运行记忆。"
 )
 DISCUSSION_BLOCK_NOTE = (
     "只读讨论模式：该工具不会执行。请仅基于文献检索结果回答方法问题，并说明证据边界。"
 )
+_LOCAL_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|(?:^|\s)(?:\.\.?[\\/]|/))[^\s，。；、,;]*")
+_FILE_NAME_RE = re.compile(
+    r"\b[\w.-]+\.(?:csv|tsv|txt|xlsx?|json|h5|h5ad|rds|pdf|png|jpe?g|svg|py|r|md|zip)\b",
+    re.IGNORECASE,
+)
+_SAMPLE_ID_RE = re.compile(
+    r"\b(?:sample|donor|patient|subject|library|batch|run)[-_ ]?\d+\b", re.IGNORECASE
+)
+_HEX_ID_RE = re.compile(r"\b[0-9a-f]{16,}\b", re.IGNORECASE)
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_IP_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+_EMAIL_RE = re.compile(r"\b\S+@\S+\b")
+PUBLIC_DISCUSSION_QUERY_FALLBACK = "single-cell differential expression methods"
+PUBLIC_DISCUSSION_QUERY_MAX_CHARS = 300
 _CITATION_RE = re.compile(r"\[(E\d+)\]")
 _CLAIMS_BLOCK_RE = re.compile(r"\n?```claims\s*(.*?)\s*```", re.DOTALL)
 PUBLIC_EVIDENCE_FIELDS = (
@@ -130,6 +154,21 @@ ABORTED_RESULT: dict[str, Any] = {
 # 流式模式下的终态集合：needs_input/no_results 需让 LLM 再跑一轮生成面向用户的回复，
 # 因此只是 TERMINAL_STATUSES 的子集；与枚举同步，避免两处手写清单漂移。
 STREAM_TERMINAL_STATUSES: frozenset[str] = TERMINAL_STATUSES - {"needs_input", "no_results"}
+
+
+def public_discussion_query(query: str) -> str:
+    """远程方法讨论只保留公开术语，剔除路径、文件名、样本标识与运行资料。"""
+    clean = _EMAIL_RE.sub(" ", str(query or ""))
+    clean = _URL_RE.sub(" ", clean)
+    clean = _LOCAL_PATH_RE.sub(" ", clean)
+    clean = _FILE_NAME_RE.sub(" ", clean)
+    clean = _SAMPLE_ID_RE.sub(" ", clean)
+    clean = _HEX_ID_RE.sub(" ", clean)
+    clean = _IP_RE.sub(" ", clean)
+    clean = re.sub(r"\s+", " ", clean).strip(" ，。；、,;")
+    if len(clean) < 3:
+        return PUBLIC_DISCUSSION_QUERY_FALLBACK
+    return clean[:PUBLIC_DISCUSSION_QUERY_MAX_CHARS]
 
 
 @dataclass
@@ -361,7 +400,7 @@ class AgentRuntime:
 
                 if on_event is not None and not on_event(self._tool_status_event(name, "start")):
                     return dict(ABORTED_RESULT)
-                result = self._dispatch(tool_calls[0], user_input, context)
+                result = self._dispatch(tool_calls[0], user_input, context, discussion=discussion)
                 result, added_evidence = self._merge_evidence(
                     result, next_evidence_number, seen_chunks
                 )
@@ -1059,6 +1098,7 @@ class AgentRuntime:
         tool_call,
         user_input: str,
         context: dict[str, Any],
+        discussion: bool = False,
     ) -> dict[str, Any]:
         name = tool_call.function.name
         try:
@@ -1069,6 +1109,11 @@ class AgentRuntime:
                 "type": "general_response",
                 "message": "工具参数不是合法 JSON，请换个说法重试。",
             }
+        if discussion and name == "search_knowledge":
+            args["include_run_memory"] = False
+            args["all_projects"] = False
+            if self._knowledge_backend_name() == "remote":
+                args["query"] = public_discussion_query(args.get("query", user_input))
 
         wm = self.workflow_manager
         if name == "run_analysis":
@@ -1118,3 +1163,21 @@ class AgentRuntime:
             "type": "general_response",
             "message": f"未知工具: {name}",
         }
+
+    def _knowledge_backend_name(self) -> str:
+        """返回当前知识后端名；测试替身或未配置时视为非远程。"""
+        backend = getattr(self.workflow_manager, "knowledge_backend", None)
+        settings = getattr(backend, "settings", None)
+        if settings is None:
+            return ""
+        name = getattr(settings, "backend", None)
+        if name:
+            return str(name)
+        # KnowledgeSettingsStore 形状的替身：真实生产传的是 KnowledgeSettings 本身。
+        get_settings = getattr(settings, "get", None)
+        if not callable(get_settings):
+            return ""
+        try:
+            return str(get_settings().backend)
+        except Exception:  # noqa: BLE001 - 设置视图异常时按非远程处理
+            return ""
