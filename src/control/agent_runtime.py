@@ -207,6 +207,7 @@ class AgentRuntime:
         user_input: str,
         context: dict[str, Any] | None = None,
         on_event: Callable[[dict], bool] | None = None,
+        research_context: str | None = None,
     ) -> dict[str, Any]:
         """执行一轮 tool-calling。
 
@@ -227,7 +228,9 @@ class AgentRuntime:
             return self._legacy_fallback(user_input, context)
 
         hint = self._route_hint(user_input)
-        messages = self._build_messages(user_input, context, hint=hint)
+        messages = self._build_messages(
+            user_input, context, hint=hint, research_context=research_context
+        )
         schemas = build_tool_schemas()
         # 只有本轮已经检索过，最终回答才缓冲到校验后；未检索的普通对话保持逐字流式。
         buffering = False
@@ -941,6 +944,7 @@ class AgentRuntime:
         user_input: str,
         context: dict[str, Any],
         hint: dict[str, Any] | None = None,
+        research_context: str | None = None,
     ) -> list[dict[str, Any]]:
         system = build_system_prompt()
         if hint and hint.get("modality") and hint["modality"] != "general":
@@ -971,7 +975,8 @@ class AgentRuntime:
         for msg in history:
             if msg.get("role") in ("user", "assistant") and msg.get("content"):
                 messages.append({"role": msg["role"], "content": msg["content"]})
-        messages.append({"role": "user", "content": user_input})
+        content = f"{research_context}\n\n---\n\n{user_input}" if research_context else user_input
+        messages.append({"role": "user", "content": content})
         return messages
 
     @staticmethod

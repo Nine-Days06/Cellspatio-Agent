@@ -65,6 +65,27 @@ describe('streamChat 帧解析', () => {
     expect(new Headers(captured[0]?.init?.headers).get('Authorization')).toBe('Bearer secret-token')
   })
 
+  it('仅在本轮选择研究背景时携带 research_context', async () => {
+    const captured: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      captured.push(String(init?.body))
+      return sseResponse([frame({ type: 'done', message_id: 1 })])
+    })
+
+    await streamChat(options(capture()))
+    await streamChat({
+      ...options(capture()),
+      researchContext: { project_id: 'p1', version: 2, fields: ['species'] },
+    })
+
+    expect(JSON.parse(captured[0])).toEqual({ session_id: 's1', prompt: '你好' })
+    expect(JSON.parse(captured[1]).research_context).toEqual({
+      project_id: 'p1',
+      version: 2,
+      fields: ['species'],
+    })
+  })
+
   it('连续多帧按顺序分发，中文不乱码', async () => {
     const c = capture()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(

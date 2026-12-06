@@ -1,6 +1,9 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
   fetchKnowledgeLibrary,
+  fetchProjectBackground,
+  fetchProjectRun,
+  fetchProjectRuns,
   fetchSidebar,
   fetchStages,
   listProjects,
@@ -11,6 +14,9 @@ import type {
   KnowledgeLibraryView,
   MessagesResponse,
   Project,
+  ProjectBackground,
+  ProjectRunDetail,
+  ProjectRunsResponse,
   SessionStages,
   SessionSummary,
   SidebarResponse,
@@ -22,6 +28,10 @@ export const queryKeys = {
   messages: (sessionId: string) => ['messages', sessionId] as const,
   sidebar: (sessionId?: string) => ['sidebar', sessionId ?? ''] as const,
   stages: (sessionId: string) => ['stages', sessionId] as const,
+  projectRuns: (projectId: string) => ['project-runs', projectId] as const,
+  projectBackground: (projectId: string) => ['project-background', projectId] as const,
+  projectRun: (projectId: string, sessionId: string, runId: string) =>
+    ['project-run', projectId, sessionId, runId] as const,
   knowledgeLibrary: () => ['knowledge', 'library'] as const,
 }
 
@@ -74,6 +84,40 @@ export function useStages(sessionId: string | null): UseQueryResult<SessionStage
     queryKey: queryKeys.stages(sessionId ?? ''),
     queryFn: () => fetchStages(sessionId as string),
     enabled: Boolean(sessionId),
-    staleTime: 10_000,
+    staleTime: 30_000,
+  })
+}
+
+export function useProjectRuns(projectId: string | null): UseQueryResult<ProjectRunsResponse> {
+  return useQuery({
+    queryKey: queryKeys.projectRuns(projectId ?? ''),
+    queryFn: () => fetchProjectRuns(projectId as string),
+    enabled: Boolean(projectId),
+    staleTime: 30_000,
+  })
+}
+
+export function useProjectBackground(
+  projectId: string | null,
+  enabled = true,
+): UseQueryResult<{ background: ProjectBackground }> {
+  return useQuery({
+    queryKey: queryKeys.projectBackground(projectId ?? ''),
+    queryFn: () => fetchProjectBackground(projectId as string),
+    enabled: Boolean(projectId) && enabled,
+    staleTime: 30_000,
+  })
+}
+
+export function useProjectRun(
+  projectId: string | null,
+  sessionId: string | null,
+  runId: string | null,
+): UseQueryResult<ProjectRunDetail> {
+  return useQuery({
+    queryKey: queryKeys.projectRun(projectId ?? '', sessionId ?? '', runId ?? ''),
+    queryFn: () => fetchProjectRun(projectId as string, sessionId as string, runId as string),
+    enabled: Boolean(projectId && sessionId && runId),
+    staleTime: 30_000,
   })
 }

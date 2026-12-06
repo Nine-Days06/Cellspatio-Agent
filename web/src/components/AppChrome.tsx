@@ -2,7 +2,7 @@
  *
  * 只负责表现与导航；业务状态由各页面传入，避免外壳复制页面状态。
  */
-import { BookOpen, FolderTree, LayoutPanelLeft, Minus, Settings, Square, X } from 'lucide-react'
+import { BookOpen, FolderTree, History, LayoutPanelLeft, Minus, Settings, Square, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { navigate } from '@/lib/navigation'
@@ -10,7 +10,7 @@ import { clearError } from '@/lib/errorLog'
 import { desktopInvoke, isDesktop } from '@/lib/host'
 import { cn } from '@/lib/utils'
 
-export type RailSection = 'workspace' | 'knowledge' | 'settings'
+export type RailSection = 'workspace' | 'runs' | 'knowledge' | 'settings'
 
 export function AppTitleBar({
   project,
@@ -106,9 +106,10 @@ const railItems: {
   id: RailSection
   label: string
   icon: typeof LayoutPanelLeft
-  path: '/' | '/workspace' | '/knowledge' | '/settings'
+  path: '/' | '/workspace' | '/runs' | '/knowledge' | '/settings'
 }[] = [
   { id: 'workspace', label: '工作台', icon: LayoutPanelLeft, path: '/workspace' },
+  { id: 'runs', label: '运行', icon: History, path: '/runs' },
   { id: 'knowledge', label: '知识库', icon: BookOpen, path: '/knowledge' },
   { id: 'settings', label: '设置', icon: Settings, path: '/settings' },
 ]

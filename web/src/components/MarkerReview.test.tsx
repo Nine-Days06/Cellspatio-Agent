@@ -111,7 +111,7 @@ describe('聚类接受与 marker 独立授权', () => {
     render(<MarkerReview {...source} revision={12} />)
     await screen.findByText(/候选 101 条 · 已加载 101/)
     expect(fetchMarkerCandidates).toHaveBeenCalledTimes(2)
-    expect(fetchMarkerCandidates).toHaveBeenLastCalledWith(source, 'm1', 100)
+    expect(fetchMarkerCandidates).toHaveBeenLastCalledWith(source, 'm1', 100, null)
     fireEvent.click(screen.getByRole('button', { name: '只读刷新 marker 与接受记录' }))
     await screen.findByText(/候选 101 条 · 已加载 101/)
     expect(fetchClusterAcceptance).not.toHaveBeenCalled()

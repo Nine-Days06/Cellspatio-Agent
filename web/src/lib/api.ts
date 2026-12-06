@@ -12,10 +12,19 @@ import type {
   PcaDimensionsState,
   ClusterState,
   ClusterAcceptanceState,
+  ClusterCandidates,
+  ClusterAnnotationList,
+  ClusterAnnotationResponse,
   MarkerState,
   MarkerPage,
   LocalInputResponse,
   Project,
+  ProjectBackground,
+  ProjectBackgroundResponse,
+  ProjectRunDetail,
+  ProjectRunsResponse,
+  ProjectRunUmap,
+  ResearchContextPreview,
   UsageSummary,
   WorkspaceResponse,
   LoginResponse,
@@ -24,7 +33,7 @@ import type {
   LlmSettingsView,
   StatusSnapshot,
 } from '@/lib/types'
-import { jsonHeaders, requestJson } from '@/lib/http'
+import { jsonHeaders, requestJson, requestResponse } from '@/lib/http'
 
 export { ApiError } from '@/lib/http'
 
@@ -98,6 +107,142 @@ export function updateProject(projectId: string, body: UpdateProjectBody): Promi
 
 export function fetchProjectUsage(projectId: string): Promise<UsageSummary> {
   return requestJson(`/api/projects/${encodeURIComponent(projectId)}/usage`)
+}
+
+export type ProjectBackgroundBody = Pick<
+  ProjectBackground,
+  'species' | 'tissue' | 'research_question' | 'experimental_design' | 'method_preferences'
+>
+
+export function fetchProjectBackground(
+  projectId: string,
+): Promise<ProjectBackgroundResponse> {
+  return requestJson(`/api/projects/${encodeURIComponent(projectId)}/background`)
+}
+
+export function saveProjectBackground(
+  projectId: string,
+  body: ProjectBackgroundBody,
+): Promise<ProjectBackgroundResponse> {
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/background`,
+    jsonInit('PUT', body),
+  )
+}
+
+export function clearProjectBackground(
+  projectId: string,
+): Promise<ProjectBackgroundResponse> {
+  return requestJson(`/api/projects/${encodeURIComponent(projectId)}/background`, {
+    method: 'DELETE',
+  })
+}
+
+export function previewProjectBackground(
+  projectId: string,
+  fields: string[],
+): Promise<ResearchContextPreview> {
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/background/preview`,
+    jsonInit('POST', { fields }),
+  )
+}
+
+export function fetchProjectRuns(projectId: string): Promise<ProjectRunsResponse> {
+  return requestJson(`/api/projects/${encodeURIComponent(projectId)}/runs`)
+}
+
+export function fetchProjectRun(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+): Promise<ProjectRunDetail> {
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}`,
+  )
+}
+
+export function projectRunArtifactPath(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  stage: string,
+  attemptId: string,
+  name: string,
+): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(stage)}/${encodeURIComponent(attemptId)}/${encodeURIComponent(name)}`
+}
+
+export function fetchProjectRunArtifact(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  stage: string,
+  attemptId: string,
+  name: string,
+): Promise<Response> {
+  return requestResponse(
+    projectRunArtifactPath(projectId, sessionId, runId, stage, attemptId, name),
+  )
+}
+
+export function fetchProjectRunUmap(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  attemptId: string,
+): Promise<ProjectRunUmap> {
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/clusters/${encodeURIComponent(attemptId)}/umap`,
+  )
+}
+
+export function fetchClusterCandidates(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  clusterAttemptId: string,
+  markerAttemptId: string,
+  clusterId: string,
+): Promise<ClusterCandidates> {
+  const query = `marker_attempt_id=${encodeURIComponent(markerAttemptId)}&cluster_id=${encodeURIComponent(clusterId)}`
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/clusters/${encodeURIComponent(clusterAttemptId)}/candidates?${query}`,
+  )
+}
+
+const annotationsPath = (projectId: string, sessionId: string, runId: string, attemptId: string) =>
+  `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/clusters/${encodeURIComponent(attemptId)}/annotations`
+
+export function fetchClusterAnnotations(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  attemptId: string,
+  clusterId?: string,
+): Promise<ClusterAnnotationList> {
+  const query = clusterId ? `?cluster_id=${encodeURIComponent(clusterId)}` : ''
+  return requestJson(`${annotationsPath(projectId, sessionId, runId, attemptId)}${query}`)
+}
+
+export function recordClusterAnnotation(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  attemptId: string,
+  body: {
+    cluster_attempt_id: string
+    marker_attempt_id: string
+    marker_review_id: string
+    cluster_id: string
+    kind: 'label' | 'unknown'
+    label: string
+    reason: string
+    evidence_version: string
+    revision: number
+  },
+): Promise<ClusterAnnotationResponse> {
+  return requestJson(annotationsPath(projectId, sessionId, runId, attemptId), jsonInit('POST', body))
 }
 
 export function registerLocalInput(sessionId: string, path: string): Promise<LocalInputResponse> {
@@ -241,8 +386,9 @@ export function markerDiagnosticPath(source: MarkerSource, attemptId: string): s
   return `${markerPath(source)}/${encodeURIComponent(attemptId)}/diagnostic`
 }
 
-export function fetchMarkerCandidates(source: MarkerSource, attemptId: string, offset: number): Promise<MarkerPage> {
-  return requestJson(`${markerPath(source)}/${encodeURIComponent(attemptId)}/candidates?offset=${offset}&limit=100`)
+export function fetchMarkerCandidates(source: MarkerSource, attemptId: string, offset: number, clusterId?: string | null): Promise<MarkerPage> {
+  const cluster = clusterId == null ? '' : `&cluster_id=${encodeURIComponent(clusterId)}`
+  return requestJson(`${markerPath(source)}/${encodeURIComponent(attemptId)}/candidates?offset=${offset}&limit=100${cluster}`)
 }
 
 export function reviewMarkers(source: MarkerSource, attemptId: string, decision: 'accepted' | 'rejected', revision: number, reason: string): Promise<MarkerState> {

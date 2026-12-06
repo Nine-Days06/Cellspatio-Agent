@@ -11,6 +11,38 @@ export interface Project {
   session_count: number
 }
 
+/** GET /api/projects/{id}/background：五个可选研究背景字段。 */
+export interface ProjectBackground {
+  project_id: string
+  version: number
+  species: string | null
+  tissue: string | null
+  research_question: string | null
+  experimental_design: string | null
+  method_preferences: string | null
+  updated_at: string | null
+}
+
+export interface ProjectBackgroundResponse {
+  background: ProjectBackground
+}
+
+/** POST /api/projects/{id}/background/preview：本轮将附加的文本与接收方。 */
+export interface ResearchContextPreview {
+  project_id: string
+  version: number
+  fields: string[]
+  text: string
+  recipient: { provider: string; model: string }
+}
+
+/** POST /api/chat 携带的研究背景选择；版本来自预览。 */
+export interface ResearchContextSelection {
+  project_id: string
+  version: number
+  fields: string[]
+}
+
 /** 标题来源：default=未命名，explicit=用户/调用方命名，derived=首条消息截断，model=模型生成。 */
 export type TitleSource = 'default' | 'explicit' | 'derived' | 'model'
 
@@ -45,6 +77,123 @@ export interface StageEntry {
 export interface SessionStages {
   run_id: string | null
   stages: StageEntry[]
+}
+
+/** GET /api/projects/{id}/runs：项目只读运行索引。 */
+export interface RunInputSummary {
+  name: string | null
+  cells: number | null
+  features: number | null
+  zero_count_cells: number | null
+  warnings: string[]
+  files: { name: string; bytes: number | null; sha256: string | null }[]
+}
+
+export interface ProjectRunSummary {
+  project_id: string
+  session_id: string
+  session_title: string | null
+  session_archived_at: string | null
+  run_id: string
+  revision: number
+  last_activity_at: string | null
+  input: RunInputSummary
+  stages: StageEntry[]
+}
+
+export interface ProjectRunsResponse {
+  project: { id: string; label: string; archived_at: string | null }
+  runs: ProjectRunSummary[]
+}
+
+export interface RunReviewFact {
+  status: string
+  current: boolean
+  reason: string | null
+  reviewer?: string | null
+  created_at: string | null
+  invalidated_reason: string | null
+  evidence_reason?: string | null
+}
+
+export interface RunAttempt {
+  attempt_id?: string
+  preview_id?: string
+  status: string
+  created_at: string
+  finished_at: string | null
+  tool_version: string | null
+  parameters: Record<string, unknown> | null
+  missing: string[]
+  result: Record<string, unknown> | null
+  review: RunReviewFact | null
+  error?: string | null
+  dims?: number[]
+}
+
+export interface RunReviewRecord {
+  review_id: string
+  outcome?: string
+  dims?: number[]
+  reason: string | null
+  reviewer?: string | null
+  created_at: string | null
+  current: boolean
+  invalidated_reason: string | null
+}
+
+export interface RunArtifact {
+  name: string
+  kind: 'image' | 'table' | 'record'
+  bytes: number | null
+  sha256: string | null
+  registered: boolean
+  attempt_id?: string
+}
+
+export interface ProjectRunStage {
+  id: string
+  label: string
+  status: StageStatus
+  updated_at: string | null
+  execution_status: string | null
+  review: RunReviewFact | null
+  attempts: RunAttempt[]
+  reviews: RunReviewRecord[]
+  artifacts: RunArtifact[]
+}
+
+export interface ProjectRunDetail {
+  project: { id: string; label: string; archived_at: string | null }
+  session: { id: string; title: string | null; archived_at: string | null }
+  run: ProjectRunSummary
+  checklist: RunChecklistItem[]
+  stages: ProjectRunStage[]
+  blocked: string[]
+  readonly: true
+}
+
+/** 运行详情只读检查项；通过只表示所列证据可核查。 */
+export interface RunChecklistItem {
+  id: string
+  label: string
+  status: 'recorded' | 'missing' | 'check' | 'invalidated'
+  detail: string
+  sources: { stage: string; attempt_id: string }[]
+}
+
+/** GET /api/projects/{id}/runs/{session}/{run}/clusters/{attempt}/umap：无逐细胞 barcode。 */
+export interface ProjectRunUmap {
+  run_id: string
+  attempt_id: string
+  pca_attempt_id: string | null
+  filter_attempt_id: string | null
+  status: string
+  blocked: string[]
+  cells: number | null
+  clusters: number | null
+  points: { x: number; y: number; cluster_id: string }[] | null
+  cluster_sizes: { cluster_id: string; cells: number; proportion: number }[] | null
 }
 
 /** GET /api/status：状态栏遥测；未知字段为 null。 */
@@ -381,6 +530,66 @@ export interface MarkerPage {
   offset: number
   limit: number
   rows: MarkerCandidate[]
+}
+
+/** 单簇候选：探索性解释，不是细胞类型结论。 */
+export interface ClusterCandidate {
+  cell_type: string
+  ontology: string[]
+  matched_markers: string[]
+  tissues: string[]
+  pmids: string[]
+  applicable: 'yes' | 'no' | 'unknown'
+  evidence: {
+    evidence_id: string | null
+    title: string | null
+    year: string | number | null
+    url: string | null
+    source_id: string | null
+    evidence_key: string
+    relation: 'support' | 'conflict' | 'unknown'
+  }[]
+}
+
+export interface ClusterCandidates {
+  run_id: string
+  revision: number
+  attempt_id: string
+  marker_attempt_id: string
+  cluster_id: string
+  status: string
+  blocked: string[]
+  review: { review_id: string; decision: 'accepted' | 'rejected'; reason: string; created_at: string } | null
+  markers: { symbol: string; avg_log2FC: number }[]
+  candidates: ClusterCandidate[]
+  notes: string[]
+  evidence_version: string
+  unknown: boolean
+}
+
+/** 暂定细胞类型记录；current=false 时只能当历史看。 */
+export interface ClusterAnnotation {
+  annotation_id: string
+  cluster_id: string
+  kind: 'label' | 'unknown'
+  label: string
+  reason: string
+  created_at: string
+  marker_attempt_id: string
+  marker_review_id: string
+  evidence_version: string
+  current: boolean
+  invalidated_reason: string | null
+}
+
+export interface ClusterAnnotationList {
+  run_id: string
+  cluster_attempt_id: string
+  annotations: ClusterAnnotation[]
+}
+
+export interface ClusterAnnotationResponse {
+  annotation: ClusterAnnotation
 }
 
 export interface MarkerState {
