@@ -14,6 +14,7 @@
 | `web/src/lib/navigation.ts` | 无路由库的 `/`、`/login`、`/workspace` 三页切换与 popstate |
 | `web/src/components/UploadDialog.tsx` | 临时访客上传 CSV / 10x zip，前端只挡单文件 100 MB |
 | `web/src/components/` | 会话、确认卡、阶段复核、图表、Markdown 等交互组件 |
+| `web/src/components/ReasoningPanel.tsx` | 统一思考条：进行中指示、字数、预览、展开回看与耗时 |
 | `web/src/lib/http.ts` | JSON 与 SSE 共用的请求/错误解析层 |
 | `web/src/lib/sse.ts` | `/api/chat` 流式事件解析 |
 | `web/src/lib/api.ts` | 后端 API 封装 |
@@ -37,6 +38,10 @@
   `tests/unit/test_confirm_contract.py`。
 - 切换会话/清空状态必须经过 store 的私有 reset，避免遗漏 abort 和复位。
 - 临时工作区 410 时 `ChatPage` 必须显示“新建临时空间”；不能依赖 `/api/sidebar` 成功返回。
+- 动效统一用 `web/src/index.css` 的 `--motion-*` 令牌与 `motion-*` 语义类，只动
+  `opacity`/`transform`；组件不写内联动画，也不引运行时动画库。JS 里需要时长或
+  reduced-motion 判断时用 `web/src/lib/motion.ts`（`MOTION_MS` / `prefersReducedMotion`），
+  不要重复匹配 `matchMedia`。新增语义类或令牌时同步本节。
 
 ## 构建与测试
 

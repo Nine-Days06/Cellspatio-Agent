@@ -212,21 +212,45 @@ def run_turn(
 
     # 知识问答必须在历史压缩与上下文构造之前分叉：只允许本轮问题进入模型。
     if mode == "knowledge_qa":
-        from src.knowledge.qa import run_knowledge_qa
+        from src.knowledge.qa import STAGE_RETRIEVAL, run_knowledge_qa
 
         question_message_id = question["id"]
-        # shortcut: 只在开始前和事件发射处检查断连；进行中的检索/生成不会取消
-        if not emit(
-            make_event("tool_status", name="knowledge_qa", phase="start", label="检索知识库")
-        ):
-            return _persist_interrupted_qa(store, session_id, prompt, question_message_id)
+        connected = True
+
+        def on_stage(stage: str, phase: str) -> bool:
+            """把问答阶段翻译成现有工具状态事件；返回连接是否仍可写。"""
+            nonlocal connected
+            label = "检索知识库" if stage == STAGE_RETRIEVAL else "生成回答"
+            connected = emit(
+                make_event(
+                    "tool_status",
+                    name=f"knowledge_qa_{stage}",
+                    phase=phase,
+                    label=label,
+                )
+            )
+            return connected
+
+        def on_reasoning(text: str) -> bool:
+            """思考增量走同一 delta 事件，只加 source 标记，不写正文草稿。"""
+            nonlocal connected
+            if not connected:
+                return False
+            connected = emit(make_event("delta", text=text, source="reasoning"))
+            return connected
+
+        # shortcut: 检索开始前断连直接放弃；非流式生成不可取消，流式思考
+        # 回写失败时由 on_reasoning 返回 False 提前收口。
         qa = run_knowledge_qa(
             getattr(agent, "knowledge_client", None),
             prompt,
             session_id=session_id,
             question_message_id=question_message_id,
+            on_stage=on_stage,
+            on_reasoning=on_reasoning,
+            streaming=True,
         )
-        if not emit(make_event("tool_status", name="knowledge_qa", phase="end")):
+        if not connected or qa.get("status") == "interrupted":
             return _persist_interrupted_qa(store, session_id, prompt, question_message_id, qa)
         finalize_turn(
             store,
