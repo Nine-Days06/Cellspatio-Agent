@@ -54,6 +54,7 @@ class FakeWM:
         self.results = results
         self.calls: list[tuple[str, dict]] = []
         self.fallback_calls: list[str] = []
+        self.knowledge_backend = SimpleNamespace(settings=SimpleNamespace(backend="local"))
 
     def run_analysis_for_agent(self, analysis_type, params, context):
         self.calls.append(("run_analysis", {"analysis_type": analysis_type, "params": params}))
@@ -820,6 +821,55 @@ def test_service_failure_reports_unavailable_not_missing_evidence(monkeypatch):
     assert result["message"] == "知识检索服务暂时不可用，请稍后重试。"
 
 
+def test_knowledge_backend_off_reports_disabled(monkeypatch):
+    """后端显式关闭时，检索调用返回禁用文案与独立 outcome。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [_tool_call_response("search_knowledge", {"query": "TP53"}), _text_response("不应重试")]
+    )
+    workflow = FakeWM({})
+    workflow.knowledge_backend = SimpleNamespace(
+        settings=SimpleNamespace(backend="off"), backends={}
+    )
+    runtime, _ = _make_runtime(llm, workflow)
+
+    result = runtime.execute("TP53")
+
+    assert result["status"] == "error"
+    assert result["outcome"] == "knowledge_disabled"
+    assert "知识库已禁用" in result["message"]
+
+
+def test_knowledge_prompt_states_partial_coverage(monkeypatch):
+    """部分证据只支持部分判断时，提示须要求说明覆盖边界。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    from src.control.tools import build_system_prompt
+
+    prompt = build_system_prompt()
+
+    assert "only part of the question" in prompt
+    assert "which remain uncovered" in prompt
+
+
+def test_knowledge_backend_unavailable_reports_unconfigured(monkeypatch):
+    """选择的本地后端未装配时，检索调用返回未配置文案。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [_tool_call_response("search_knowledge", {"query": "TP53"}), _text_response("不应重试")]
+    )
+    workflow = FakeWM({})
+    workflow.knowledge_backend = SimpleNamespace(
+        settings=SimpleNamespace(backend="local"), backends={"remote": object()}
+    )
+    runtime, _ = _make_runtime(llm, workflow)
+
+    result = runtime.execute("TP53")
+
+    assert result["status"] == "error"
+    assert result["outcome"] == "knowledge_unconfigured"
+    assert "知识库未配置" in result["message"]
+
+
 def test_run_analysis_merges_regex_params_from_user_input():
     llm = FakeLLM([_tool_call_response("run_analysis", {"analysis_type": "single_cell"})])
     wm = FakeWM({"run_analysis": {"status": "success", "message": "ok"}})
@@ -848,6 +898,216 @@ def test_router_hint_injected_into_system_prompt():
     assert "任务路由提示" in messages[0]["content"]
     assert "analysis" in messages[0]["content"]
     assert "DEG 分析建议先做质控" in messages[0]["content"]
+
+
+def test_discussion_blocks_execution_tools(monkeypatch):
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search_knowledge")
+    llm = FakeLLM(
+        [
+            _tool_call_response(
+                "run_analysis",
+                {"analysis_type": "differential_expression", "question": "做差异"},
+            ),
+            _text_response("只读讨论回答 [E1]"),
+            _text_response("只读讨论回答 [E1]"),
+        ]
+    )
+    runtime, wm = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("比较两组差异", discussion=True)
+
+    assert result["message"] == "只读讨论回答 [E1]"
+    assert len(llm.calls) == 3
+    assert wm.calls[0][0] == "search_knowledge"
+    assert [schema["function"]["name"] for schema in llm.calls[0]["tools"]] == ["search_knowledge"]
+    assert llm.calls[1]["tool_choice"] == "none"
+    system = llm.calls[0]["messages"][0]["content"]
+    assert "只读方法讨论" in system
+    assert "找簇 marker" in system
+    assert "条件差异" in system
+    assert "[E#]" in system
+    assert "哪项事实改变了判断" in system
+    assert "本会话已明确的事实" in system
+    assert "不生成执行确认卡" in system
+    assert [message["role"] for message in llm.calls[1]["messages"][-3:]] == [
+        "assistant",
+        "tool",
+        "user",
+    ]
+
+
+def test_discussion_history_context_preserved_verbatim():
+    llm = FakeLLM([_text_response("更新后的建议")])
+    runtime, _ = _make_runtime(llm, FakeWM({}))
+    history = [
+        {"role": "user", "content": "每组有三个供体"},
+        {"role": "assistant", "content": "建议 pseudobulk [E1]"},
+    ]
+
+    runtime.execute(
+        "修正：每组的三个样本只是同一供体分装的技术重复",
+        context={"history": history},
+        discussion=True,
+    )
+
+    messages = llm.calls[0]["messages"]
+    assert {"role": "assistant", "content": "建议 pseudobulk [E1]"} in messages
+    assert messages[-1]["content"] == "修正：每组的三个样本只是同一供体分装的技术重复"
+
+
+def test_discussion_llm_exception_does_not_fall_back():
+    class BoomLLM:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kwargs):
+                    raise RuntimeError("api down")
+
+    runtime, wm = _make_runtime(BoomLLM())
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert wm.fallback_calls == []
+    assert result["status"] == "error"
+    assert "只读讨论暂时不可用" in result["message"]
+
+
+def test_discussion_without_llm_does_not_fall_back():
+    from src.control.agent_runtime import AgentRuntime
+
+    runtime = AgentRuntime(llm_client=None, model="fake", workflow_manager=FakeWM({}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["status"] == "error"
+    assert "只读讨论模式不可用" in result["message"]
+
+
+def test_public_discussion_query_strips_local_details():
+    from src.control.agent_runtime import (
+        PUBLIC_DISCUSSION_QUERY_FALLBACK,
+        public_discussion_query,
+    )
+
+    query = public_discussion_query(
+        "肝癌项目 A 比较 D:/project/sample_01.csv 中 donor 12 的 pseudobulk 差异表达方法"
+    )
+
+    assert "D:/project" not in query
+    assert "sample_01.csv" not in query
+    assert "donor 12" not in query
+    assert "肝癌" not in query
+    assert "pseudobulk" in query
+    assert "差异表达" in query
+    assert "DESeq2" in public_discussion_query("用 DESeq2 做 pseudobulk 比较")
+    assert public_discussion_query("scRNA-seq pseudobulk") == "scRNA-seq pseudobulk"
+    assert public_discussion_query("C:/Users/me/private.h5ad") == PUBLIC_DISCUSSION_QUERY_FALLBACK
+
+
+def test_discussion_remote_search_redacts_query(monkeypatch):
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response(
+                "search_knowledge",
+                {"query": "D:/data/sample_07.csv 的 pseudobulk 方法"},
+            ),
+            _text_response("基于 [E1] 的方法讨论"),
+        ]
+    )
+    wm = FakeWM(
+        {
+            "search_knowledge": {
+                "status": "success",
+                "type": "knowledge_evidence",
+                "evidence": [{"evidence_id": "E1", "content": "x"}],
+                "sources": [],
+                "evidence_count": 1,
+                "continue_tool_loop": True,
+            }
+        }
+    )
+    wm.knowledge_backend = SimpleNamespace(
+        settings=SimpleNamespace(
+            backend="remote", remote_url="https://knowledge.example", remote_token="token"
+        )
+    )
+    runtime, wm = _make_runtime(llm, wm)
+
+    runtime.execute("比较两组", discussion=True)
+
+    query = wm.calls[0][1]["query"]
+    assert "D:/data" not in query
+    assert "sample_07.csv" not in query
+    assert "pseudobulk" in query
+
+
+def test_discussion_without_tool_call_auto_searches(monkeypatch):
+    """讨论模式无工具调用时，自动补一次 search_knowledge。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+
+    llm = FakeLLM(
+        [
+            _text_response("基于 [E1] 的方法讨论"),
+            _text_response("基于 [E1] 的方法讨论"),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert runtime.workflow_manager.calls[0][0] == "search_knowledge"
+    assert len(llm.calls) == 2
+    assert result["message"] == "基于 [E1] 的方法讨论"
+
+
+def test_remote_without_url_or_token_reports_unconfigured(monkeypatch):
+    """远程后端缺 URL 或 token 时，应报未配置而非静默失败。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+
+    llm = FakeLLM([_tool_call_response("search_knowledge", {"query": "TP53"})])
+    workflow_manager = FakeWM({})
+    workflow_manager.knowledge_backend = SimpleNamespace(
+        settings=SimpleNamespace(backend="remote", remote_url=None, remote_token=None),
+        backends={"remote": object()},
+    )
+    runtime, _ = _make_runtime(llm, workflow_manager)
+
+    result = runtime.execute("TP53")
+
+    assert result["outcome"] == "knowledge_unconfigured"
+    assert result["type"] == "general_response"
+
+
+def test_discussion_auto_search_reports_disabled(monkeypatch):
+    """讨论模式补检索遇到禁用后端时，应保留 knowledge_disabled。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+
+    llm = FakeLLM([_text_response("讨论回答 [E1]")])
+    workflow_manager = FakeWM({})
+    workflow_manager.knowledge_backend = SimpleNamespace(settings=SimpleNamespace(backend="off"))
+    runtime, _ = _make_runtime(llm, workflow_manager)
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["outcome"] == "knowledge_disabled"
+
+
+def test_buffered_answer_disconnect_preserves_partial_result():
+    """缓冲模式下前端断开，仍保留已生成正文与结果。"""
+    runtime, _ = _make_runtime(FakeLLM([]), FakeWM({}))
+    result = {
+        "status": "success",
+        "type": "general_response",
+        "message": "半截",
+        "results": {"knowledge_evidence": {"evidence": []}},
+    }
+
+    aborted = runtime._emit_buffered(result, lambda _: False, True)
+
+    assert aborted["status"] == "aborted"
+    assert aborted["message"] == "半截"
+    assert aborted["results"] == result["results"]
 
 
 def test_router_none_keeps_system_prompt_unchanged():
@@ -1131,3 +1391,44 @@ def test_knowledge_history_keeps_claims_but_strips_evidence_and_sources():
     assert "SECRET_CHUNK" not in rendered and "PRIVATE_PATH" not in rendered
     assert "结构化论断" in out[1]["content"]
     assert "TP53 是抑癌基因 [E1]" in out[1]["content"]
+
+
+def test_knowledge_history_preserves_citations_across_turns():
+    """历史消息各自保留引用；后续轮次不覆盖旧消息出处。"""
+    from src.control import compact
+
+    rt, _ = _make_runtime(None)
+    history = compact.prepare_history(
+        [
+            {
+                "role": "assistant",
+                "content": "旧建议 [E1]",
+                "results": {
+                    "knowledge_evidence": {
+                        "outcome": "supported_answer",
+                        "evidence": [{"evidence_id": "E1", "content": "OLD_SECRET"}],
+                        "sources": [],
+                        "claims": [],
+                    }
+                },
+            },
+            {
+                "role": "assistant",
+                "content": "新建议 [E1]",
+                "results": {
+                    "knowledge_evidence": {
+                        "outcome": "supported_answer",
+                        "evidence": [{"evidence_id": "E1", "content": "NEW_SECRET"}],
+                        "sources": [],
+                        "claims": [],
+                    }
+                },
+            },
+        ]
+    )
+    out = rt._build_messages("继续", {"history": history})
+
+    rendered = str(out)
+    assert "OLD_SECRET" not in rendered and "NEW_SECRET" not in rendered
+    assert "旧建议 [E1]" in out[1]["content"]
+    assert "新建议 [E1]" in out[2]["content"]

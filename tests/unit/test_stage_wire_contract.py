@@ -21,6 +21,19 @@ CONTRACTS = [
     ("src/api/routes_markers.py", "candidates", "MarkerPage"),
     ("src/api/routes_stages.py", "get_stages", "SessionStages"),
     ("src/api/routes_meta.py", "status", "StatusSnapshot"),
+    ("src/api/project_runs.py", "run_summary", "ProjectRunSummary"),
+    ("src/api/project_runs.py", "_input_summary", "RunInputSummary"),
+    ("src/api/project_runs.py", "run_detail", "ProjectRunDetail"),
+    ("src/api/routes_runs.py", "list_runs", "ProjectRunsResponse"),
+    ("src/api/routes_runs.py", "get_run_umap", "ProjectRunUmap"),
+    ("src/api/cluster_candidates.py", "payload", "ClusterCandidates"),
+    ("src/api/routes_runs.py", "get_annotations", "ClusterAnnotationList"),
+    ("src/api/routes_runs.py", "post_annotation", "ClusterAnnotationResponse"),
+    ("src/api/routes_projects.py", "get_project_background", "ProjectBackgroundResponse"),
+    ("src/api/routes_projects.py", "save_project_background", "ProjectBackgroundResponse"),
+    ("src/api/routes_projects.py", "clear_project_background", "ProjectBackgroundResponse"),
+    ("src/api/research_context.py", "preview_response", "ResearchContextPreview"),
+    ("src/api/routes_chat.py", "stop_turn", "StopTurnResponse"),
 ]
 
 # 边界：以下类型无法静态解析，递归到此跳过，只保留外层键校验。
@@ -483,6 +496,14 @@ def test_stage_response_keys_match_frontend_type(
     drift: list[str] = []
     _compare(interface, backend, frontend, drift)
     assert not drift, f"{module}::{function} 与 {interface} 漂移：\n" + "\n".join(drift)
+
+
+def test_project_background_fields_match_frontend_type() -> None:
+    """背景字段唯一来源必须与前端 ProjectBackground 完全一致。"""
+    from src.research_context import FIELD_NAMES
+
+    frontend = _FrontendShape(TYPES).interface("ProjectBackground")
+    assert set(frontend) == {"project_id", "version", "updated_at", *FIELD_NAMES}
 
 
 @pytest.mark.parametrize(

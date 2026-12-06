@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any
@@ -22,6 +23,8 @@ from src.ui.stage_lifecycle import (
     StageLifecycle,
     append_review_fact,
 )
+
+ANNOTATION_VERSION = "sc-cluster-annotation/1.0.0"
 
 if TYPE_CHECKING:
     from src.ui.session_store import SessionStore
@@ -883,6 +886,150 @@ class ScStages:
             clock=_now,
         )
         return self.get_qc_run(session_id, run_id)
+
+    def record_annotation(
+        self,
+        session_id: str,
+        run_id: str,
+        revision: int,
+        *,
+        cluster_attempt_id: str,
+        marker_attempt_id: str,
+        marker_review_id: str,
+        cluster_id: str,
+        kind: str,
+        label: str,
+        reason: str,
+        evidence_version: str,
+    ) -> dict[str, Any]:
+        """记录暂定选择或未知；只追加事实，不改产物、复核或阶段状态。
+
+        候选证据与当前复核的完整重验在调用方完成；这里只保证写入时
+        attempt 归属、复核结论与 revision 没有被并发改动。
+        """
+        if kind not in {"label", "unknown"}:
+            raise ValueError("记录类型必须是 label 或 unknown")
+        reason = reason.strip()
+        if not reason:
+            raise ValueError("记录必须填写理由")
+        label = label.strip()
+        if kind == "label" and not label:
+            raise ValueError("暂定选择必须填写标签")
+        if kind == "unknown":
+            label = "未知"
+        if not evidence_version:
+            raise ValueError("缺少候选证据版本，请重新生成候选")
+
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT revision FROM qc_runs WHERE session_id = ? AND run_id = ?",
+                (session_id, run_id),
+            ).fetchone()
+            if row is None:
+                raise ValueError("运行不存在")
+            if row["revision"] != revision:
+                raise ValueError("运行记录已变化，请刷新后重新核对来源")
+            cluster = conn.execute(
+                "SELECT * FROM sc_cluster_attempts WHERE attempt_id = ? AND run_id = ?",
+                (cluster_attempt_id, run_id),
+            ).fetchone()
+            marker = conn.execute(
+                "SELECT * FROM sc_marker_attempts WHERE attempt_id = ? AND run_id = ?",
+                (marker_attempt_id, run_id),
+            ).fetchone()
+            if cluster is None or cluster["status"] != "completed":
+                raise ValueError("聚类尝试不存在或未完成")
+            if (
+                marker is None
+                or marker["status"] != "completed"
+                or marker["cluster_attempt_id"] != cluster_attempt_id
+            ):
+                raise ValueError("marker 尝试与所选聚类不匹配")
+            review = conn.execute(
+                "SELECT * FROM sc_marker_reviews WHERE review_id = ?", (marker_review_id,)
+            ).fetchone()
+            latest = conn.execute(
+                "SELECT * FROM sc_marker_reviews WHERE marker_attempt_id = ? "
+                "ORDER BY source_revision DESC, rowid DESC LIMIT 1",
+                (marker_attempt_id,),
+            ).fetchone()
+            if (
+                review is None
+                or review["decision"] != "accepted"
+                or latest is None
+                or latest["review_id"] != review["review_id"]
+            ):
+                raise ValueError("当前 marker 复核已变化，请刷新后重新核对")
+            existing = conn.execute(
+                "SELECT * FROM sc_cluster_annotations WHERE cluster_attempt_id = ? "
+                "AND marker_attempt_id = ? AND marker_review_id = ? AND cluster_id = ? "
+                "AND kind = ? AND label = ? AND reason = ? AND evidence_version = ?",
+                (
+                    cluster_attempt_id,
+                    marker_attempt_id,
+                    marker_review_id,
+                    cluster_id,
+                    kind,
+                    label,
+                    reason,
+                    evidence_version,
+                ),
+            ).fetchone()
+            if existing is not None:
+                return dict(existing)
+            annotation_id = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO sc_cluster_annotations "
+                "(annotation_id, cluster_attempt_id, marker_attempt_id, marker_review_id, "
+                "cluster_id, kind, label, reason, evidence_version, record_version, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    annotation_id,
+                    cluster_attempt_id,
+                    marker_attempt_id,
+                    marker_review_id,
+                    cluster_id,
+                    kind,
+                    label,
+                    reason,
+                    evidence_version,
+                    ANNOTATION_VERSION,
+                    _now(),
+                ),
+            )
+            return dict(
+                conn.execute(
+                    "SELECT * FROM sc_cluster_annotations WHERE annotation_id = ?",
+                    (annotation_id,),
+                ).fetchone()
+            )
+
+    def list_annotations(
+        self,
+        session_id: str,
+        run_id: str,
+        *,
+        cluster_attempt_id: str | None = None,
+        cluster_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """按时间顺序返回记录；不判断当前有效，由调用方结合来源事实标注。"""
+        sql = (
+            "SELECT a.* FROM sc_cluster_annotations a "
+            "JOIN sc_cluster_attempts c ON c.attempt_id = a.cluster_attempt_id "
+            "JOIN qc_runs r ON r.run_id = c.run_id "
+            "WHERE r.session_id = ? AND r.run_id = ?"
+        )
+        params: list[Any] = [session_id, run_id]
+        if cluster_attempt_id is not None:
+            sql += " AND a.cluster_attempt_id = ?"
+            params.append(cluster_attempt_id)
+        if cluster_id is not None:
+            sql += " AND a.cluster_id = ?"
+            params.append(cluster_id)
+        with self._conn() as conn:
+            rows = conn.execute(sql + " ORDER BY a.rowid", params).fetchall()
+        return [dict(row) for row in rows]
 
     def interrupt_all(self) -> None:
         """启动恢复：中断全部遗留 running，不接管、不自动重跑。"""

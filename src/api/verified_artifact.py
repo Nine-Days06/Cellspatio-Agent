@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -72,3 +74,9 @@ def read_verified_artifact(
     if magic is not None and not data.startswith(magic):
         raise ArtifactError(identity_error)
     return VerifiedArtifact(path=path, data=data)
+
+
+def verified_rows(attempt: dict[str, Any], name: str) -> list[dict[str, str]]:
+    """登记身份核对通过后才解析 CSV；不落盘、不回传逐细胞标识。"""
+    artifact = read_verified_artifact(attempt=attempt, name=name, identity_error=f"{name} 身份变化")
+    return list(csv.DictReader(io.StringIO(artifact.data.decode("utf-8-sig"))))

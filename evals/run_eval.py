@@ -79,6 +79,7 @@ class _RecordingWM:
 
     def __init__(self):
         self.last: tuple[str, dict] | None = None
+        self.knowledge_backend = SimpleNamespace(settings=SimpleNamespace(backend="local"))
 
     def run_analysis_for_agent(self, analysis_type, params, context):
         self.last = ("run_analysis", {"analysis_type": analysis_type})

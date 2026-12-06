@@ -7,18 +7,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from src.api.deps import StoreDep
+from src.stage_defs import STAGE_LABELS
 from src.ui.run_snapshot import RunSnapshot
 
 router = APIRouter(prefix="/api/sessions/{session_id}", tags=["stages"])
-
-_STAGES = (
-    ("qc", "QC"),
-    ("filter", "过滤"),
-    ("pca", "PCA"),
-    ("dimensions", "维度选择"),
-    ("cluster", "聚类"),
-    ("marker", "Markers"),
-)
 
 
 def _timestamp(item: dict[str, Any] | None) -> str | None:
@@ -49,7 +41,7 @@ def summarize_stages(run: RunSnapshot | None) -> list[dict[str, Any]]:
     if run is None:
         return [
             {"id": stage, "label": label, "status": "unknown", "updated_at": None}
-            for stage, label in _STAGES
+            for stage, label in STAGE_LABELS
         ]
 
     filter_attempts = run.stage_attempts("filter")
@@ -104,7 +96,7 @@ def summarize_stages(run: RunSnapshot | None) -> list[dict[str, Any]]:
 
     previous_done = True
     stages: list[dict[str, Any]] = []
-    for stage, label in _STAGES:
+    for stage, label in STAGE_LABELS:
         entry = entries[stage]
         status = entry["status"]
         if status == "pending" and not previous_done:

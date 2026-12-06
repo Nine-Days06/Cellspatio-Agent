@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   Archive,
   ChevronDown,
   FolderPlus,
+  History,
   Menu,
   MoreHorizontal,
   Pencil,
@@ -14,16 +16,26 @@ import {
 } from 'lucide-react'
 import {
   ApiError,
+  clearProjectBackground,
   createProject,
   createSession,
   deleteSession,
   fetchProjectUsage,
   fetchSessionUsage,
+  saveProjectBackground,
   updateProject,
   updateSession,
 } from '@/lib/api'
-import type { EnvStatus, KbStats, Project, SessionSummary, UsageSummary } from '@/lib/types'
+import type {
+  EnvStatus,
+  KbStats,
+  Project,
+  ProjectBackground,
+  SessionSummary,
+  UsageSummary,
+} from '@/lib/types'
 import { groupSessions } from '@/lib/sessionGroups'
+import { navigate } from '@/lib/navigation'
 import { isDesktop } from '@/lib/host'
 import { loadSessionPrefs, saveSessionPrefs } from '@/lib/sessionPrefs'
 import { Button } from '@/components/ui/button'
@@ -32,6 +44,8 @@ import { ContextMenu, type ContextMenuItem } from '@/components/ContextMenu'
 import { InlineRename } from '@/components/InlineRename'
 import { cn } from '@/lib/utils'
 import { MOTION_MS, prefersReducedMotion } from '@/lib/motion'
+import { RESEARCH_FIELDS, type ResearchField } from '@/lib/researchContext'
+import { queryKeys, useProjectBackground } from '@/lib/queries'
 import {
   Dialog,
   DialogClose,
@@ -124,12 +138,21 @@ export function Sidebar({
   const [usage, setUsage] = useState<UsageSummary | null>(null)
   const [usageLoading, setUsageLoading] = useState(false)
   const [usageError, setUsageError] = useState<string | null>(null)
+  const [background, setBackground] = useState<ProjectBackground | null>(null)
+  const [backgroundFields, setBackgroundFields] = useState<Record<string, string>>({})
+  const [backgroundError, setBackgroundError] = useState<string | null>(null)
+  const [backgroundNotice, setBackgroundNotice] = useState<string | null>(null)
+  const [confirmClearBackground, setConfirmClearBackground] = useState(false)
   const [contextMenu, setContextMenu] = useState<
     { x: number; y: number; session?: SessionSummary; project?: Project } | null
   >(null)
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null)
   const usageRequest = useRef(0)
+  const queryClient = useQueryClient()
+  const backgroundQuery = useProjectBackground(pendingProject?.id ?? null)
+  const backgroundLoading = backgroundQuery.isFetching
+  const openProjectId = useRef<string | null>(null)
   const mobileCloseTimer = useRef<number | null>(null)
 
   useEffect(
@@ -138,6 +161,27 @@ export function Sidebar({
     },
     [],
   )
+
+  useEffect(() => {
+    openProjectId.current = pendingProject?.id ?? null
+  }, [pendingProject])
+
+  useEffect(() => {
+    const value = backgroundQuery.data?.background
+    if (!value || !pendingProject) return
+    setBackground(value)
+    setBackgroundFields(
+      Object.fromEntries(RESEARCH_FIELDS.map(({ key }) => [key, value[key] ?? ''])),
+    )
+  }, [backgroundQuery.data, pendingProject])
+
+  useEffect(() => {
+    if (backgroundQuery.error) {
+      setBackgroundError(
+        errorMessage(backgroundQuery.error, '读取研究背景失败'),
+      )
+    }
+  }, [backgroundQuery.error])
 
   /** 关闭前留出反向滑出时间；减少动效时立即关闭。 */
   function closeMobile() {
@@ -267,6 +311,59 @@ export function Sidebar({
     }
   }
 
+  async function handleSaveBackground() {
+    if (!pendingProject || !background) return
+    const projectId = pendingProject.id
+    const body = Object.fromEntries(
+      RESEARCH_FIELDS.map(({ key }) => [key, (backgroundFields[key] ?? '').trim() || null]),
+    ) as Record<ResearchField, string | null>
+    setBackgroundError(null)
+    setBackgroundNotice(null)
+    setConfirmClearBackground(false)
+    try {
+      const { background: saved } = await saveProjectBackground(projectId, body)
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.projectBackground(projectId),
+      })
+      if (openProjectId.current !== projectId) return
+      setBackground(saved)
+      setBackgroundFields(
+        Object.fromEntries(RESEARCH_FIELDS.map(({ key }) => [key, saved[key] ?? ''])),
+      )
+      setBackgroundNotice(`已保存，当前版本 ${saved.version}`)
+    } catch (err) {
+      if (openProjectId.current !== projectId) return
+      setBackgroundError(errorMessage(err, '保存研究背景失败'))
+    }
+  }
+
+  async function handleClearBackground() {
+    if (!pendingProject) return
+    const projectId = pendingProject.id
+    if (!confirmClearBackground) {
+      setConfirmClearBackground(true)
+      return
+    }
+    setBackgroundError(null)
+    setBackgroundNotice(null)
+    try {
+      const { background: cleared } = await clearProjectBackground(projectId)
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.projectBackground(projectId),
+      })
+      if (openProjectId.current !== projectId) return
+      setBackground(cleared)
+      setBackgroundFields(
+        Object.fromEntries(RESEARCH_FIELDS.map(({ key }) => [key, cleared[key] ?? ''])),
+      )
+      setConfirmClearBackground(false)
+      setBackgroundNotice(`已清空，当前版本 ${cleared.version}`)
+    } catch (err) {
+      if (openProjectId.current !== projectId) return
+      setBackgroundError(errorMessage(err, '清空研究背景失败'))
+    }
+  }
+
   function usageLine() {
     if (usageLoading) return '正在统计占用…'
     if (usageError) return usageError
@@ -280,6 +377,11 @@ export function Sidebar({
     setEditRoot(project.root_path ?? '')
     setActionError(null)
     void loadUsage('project', project.id)
+    setBackground(null)
+    setBackgroundFields({})
+    setBackgroundError(null)
+    setBackgroundNotice(null)
+    setConfirmClearBackground(false)
   }
 
   async function handleSaveProject() {
@@ -722,6 +824,14 @@ export function Sidebar({
                   )}
                   <button
                     type="button"
+                    aria-label={`查看项目运行 ${project.label}`}
+                    onClick={() => navigate('/runs', `project=${encodeURIComponent(project.id)}`)}
+                    className="grid size-7 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted"
+                  >
+                    <History className="size-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
                     aria-label={`在 ${project.label} 新建会话`}
                     onClick={() => void handleCreate(project.id)}
                     className="grid size-7 place-items-center rounded-[4px] text-muted-foreground hover:bg-muted"
@@ -1010,6 +1120,54 @@ export function Sidebar({
           <Button variant="outline" className="justify-start" onClick={() => void handleSaveProject()}>
             保存
           </Button>
+          <div className="flex flex-col gap-2 border-t border-border pt-3">
+            <p className="text-xs font-medium text-foreground">
+              研究背景（可选）
+              {background && (
+                <span className="ml-1 font-normal text-muted-foreground">版本 {background.version}</span>
+              )}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              保存在本机项目记录中；发送前可逐轮选择要引用的字段。
+            </p>
+            {backgroundLoading && <p className="text-xs text-muted-foreground">正在读取…</p>}
+            {!backgroundLoading &&
+              RESEARCH_FIELDS.map(({ key, label, hint }) => (
+                <label key={key} className="flex flex-col gap-1 text-xs text-muted-foreground">
+                  {label}
+                  <textarea
+                    name={`project-background-${key}`}
+                    aria-label={label}
+                    rows={2}
+                    maxLength={2000}
+                    placeholder={hint}
+                    value={backgroundFields[key] ?? ''}
+                    onChange={(event) =>
+                      setBackgroundFields((previous) => ({ ...previous, [key]: event.target.value }))
+                    }
+                    className="min-h-11 resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground"
+                  />
+                </label>
+              ))}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={!background}
+                onClick={() => void handleSaveBackground()}
+              >
+                保存研究背景
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!background}
+                onClick={() => void handleClearBackground()}
+              >
+                {confirmClearBackground ? '确认清空' : '清空研究背景'}
+              </Button>
+            </div>
+            {backgroundNotice && <p className="text-xs text-muted-foreground">{backgroundNotice}</p>}
+            {backgroundError && <p className="text-xs text-destructive">{backgroundError}</p>}
+          </div>
           <Button
             variant="outline"
             className="justify-start"

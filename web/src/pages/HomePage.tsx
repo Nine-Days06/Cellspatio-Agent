@@ -29,6 +29,7 @@ import { useFileDrop } from '@/lib/useFileDrop'
 import { DropOverlay } from '@/components/DropOverlay'
 import { OnboardingWizard } from '@/components/OnboardingWizard'
 import type { LlmSettingsView, WorkspaceInfo } from '@/lib/types'
+import { useChatStore } from '@/store/chat'
 
 export function HomePage() {
   const [busy, setBusy] = useState<'trial' | 'workspace' | null>(null)
@@ -86,7 +87,11 @@ export function HomePage() {
   }
 
   async function openNewTrial(persistent: boolean) {
-    if (persistent) await logout()
+    if (persistent) {
+      await logout()
+      // 换工作区后旧会话的流与挂起回合都不再有效。
+      useChatStore.getState().clearSession()
+    }
     await startNewWorkspace()
     void queryClient.invalidateQueries({ queryKey: queryKeys.sessions() })
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects() })

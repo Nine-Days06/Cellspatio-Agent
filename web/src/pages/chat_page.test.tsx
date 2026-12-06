@@ -458,12 +458,40 @@ describe('ChatPage 输入区：键位 / 停止 / 错误提示（约束 3）', ()
 
   it('起步提示填入问题并聚焦，不自动发送或创建会话', async () => {
     await renderReady(nextSid(), { messages: [] })
-    fireEvent.click(screen.getByRole('button', { name: /查阅文献证据/ }))
+    fireEvent.click(screen.getByRole('button', { name: /讨论分析方法/ }))
     const box = screen.getByRole('textbox', { name: '输入你的问题' })
-    expect(box).toHaveValue('scRNA-seq 与 snRNA-seq 有什么区别？各自适用于哪些样本？')
+    expect(box).toHaveValue('我想了解这类问题的候选分析方法，以及各自需要满足的前提和限制。')
     expect(box).toHaveFocus()
+    expect(screen.getByRole('button', { name: '只读方法讨论' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: /明确研究问题/ }))
+    expect(screen.getByRole('button', { name: '只读方法讨论' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
     expect(streamChatMock).not.toHaveBeenCalled()
     expect(createSessionMock).not.toHaveBeenCalled()
+  })
+
+  it('开启只读方法讨论后发送带 discussion 标记', async () => {
+    const sid = nextSid()
+    await renderReady(sid)
+    const toggle = screen.getByRole('button', { name: '只读方法讨论' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+    const box = screen.getByLabelText('输入你的问题')
+    fireEvent.change(box, { target: { value: '比较候选方法的前提' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+
+    await waitFor(() => expect(streamChatMock).toHaveBeenCalled())
+    expect(streamChatMock.mock.calls.at(-1)?.[0]).toMatchObject({
+      sessionId: sid,
+      discussion: true,
+    })
   })
 
   it('输入区随内容增高但限制高度，清空后缩回', async () => {
@@ -528,12 +556,14 @@ describe('ChatPage 输入区：键位 / 停止 / 错误提示（约束 3）', ()
     expect(streamChatMock).toHaveBeenCalledTimes(1)
   })
 
-  it('Esc 中断：置位 abort 信号、显示诚实停止文案，busy 不被立刻关闭', async () => {
+  it('Esc 中断：等回合身份到达再请求服务端停止，busy 不被立刻关闭', async () => {
     const sid = nextSid()
     await renderReady(sid)
     let signal: AbortSignal | undefined
-    streamChatMock.mockImplementation((options: { signal: AbortSignal }) => {
+    let onTurnId: ((turnId: string) => void) | undefined
+    streamChatMock.mockImplementation((options: { signal: AbortSignal; onTurnId?: (id: string) => void }) => {
       signal = options.signal
+      onTurnId = options.onTurnId
       return new Promise<void>(() => {})
     })
 
@@ -545,10 +575,12 @@ describe('ChatPage 输入区：键位 / 停止 / 错误提示（约束 3）', ()
 
     fireEvent.keyDown(document.body, { key: 'Escape' })
 
-    expect(signal!.aborted).toBe(true)
+    // 未拿到 turn_id 前 abort 本地流会留下仍占会话锁的孤儿回合，因此先记意图。
+    expect(signal!.aborted).toBe(false)
     expect(screen.getByText(/正在结束当前步骤/)).toBeInTheDocument()
     // 约束 3：只置 abort，不承诺瞬时取消（busy 等 onEnd 收尾）
     expect(useChatStore.getState().busy).toBe(true)
+    act(() => onTurnId?.('turn-esc'))
   })
 
   it('抽屉打开时 Esc 不误停正在进行的对话', async () => {
@@ -693,6 +725,7 @@ describe('ChatPage 约束落点（1/2）', () => {
 
     await waitFor(() => expect(streamChatMock).toHaveBeenCalled())
     expect(streamChatMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('mode')
+    expect(streamChatMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('discussion')
   })
 
   it('重试重发最后一条用户消息，不再携带模式', async () => {
@@ -1208,6 +1241,25 @@ describe('ChatPage 会话列表接线', () => {
 
     await waitFor(() => expect(useChatStore.getState().history).toEqual(historyA))
     expect(useChatStore.getState().sessionId).toBe(sidA)
+  })
+
+  it('切换会话复位只读方法讨论模式', async () => {
+    const sidA = nextSid()
+    const sidB = nextSid()
+    await renderReady(sidA, {
+      sessions: [makeSummary(sidA, '甲会话'), makeSummary(sidB, '乙会话')],
+    })
+    const toggle = screen.getByRole('button', { name: '只读方法讨论' })
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: /^乙会话/ }))
+
+    await waitFor(() => expect(useChatStore.getState().sessionId).toBe(sidB))
+    expect(screen.getByRole('button', { name: '只读方法讨论' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
   })
 
   it('点击侧栏会话：切换活动会话并为新会话首次拉历史（带 restore=1）', async () => {

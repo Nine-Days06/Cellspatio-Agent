@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { confirmAction, createSession, deleteSession, fetchMessages, fetchSidebar, listSessions } from '@/lib/api'
+import {
+  confirmAction,
+  createSession,
+  deleteSession,
+  fetchMessages,
+  fetchSidebar,
+  listSessions,
+  logout,
+} from '@/lib/api'
+import { readPendingTurn, writePendingTurn } from '@/lib/turnResume'
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -20,6 +29,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => Response) {
 beforeEach(() => {
   lastRequest = null
   vi.restoreAllMocks()
+  sessionStorage.clear()
 })
 
 describe('请求形状', () => {
@@ -35,6 +45,18 @@ describe('请求形状', () => {
     await createSession('肝癌项目')
     expect(lastRequest?.url).toBe('/api/sessions')
     expect(JSON.parse(String(lastRequest?.init?.body))).toEqual({ title: '肝癌项目' })
+  })
+
+  it('logout 成功后清空挂起回合，失败时保留', async () => {
+    writePendingTurn('s1', { turnId: 't1', cursor: 4 })
+    mockFetch(() => jsonResponse(200, { ok: true }))
+    await expect(logout()).resolves.toEqual({ ok: true })
+    expect(readPendingTurn('s1')).toBeNull()
+
+    writePendingTurn('s2', { turnId: 't2', cursor: 2 })
+    mockFetch(() => jsonResponse(500, { detail: '服务不可用' }))
+    await expect(logout()).rejects.toThrow('服务不可用')
+    expect(readPendingTurn('s2')).toEqual({ turnId: 't2', cursor: 2 })
   })
 
   it('fetchMessages 按显式 restore 参数组装请求', async () => {

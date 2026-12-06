@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
+from src.research_context import FIELD_NAMES
 from src.ui.confirm_protocol import (
     STATUS_CANCELLED,
     STATUS_CONFIRMED,
@@ -27,7 +28,7 @@ from src.ui.store_errors import StoreError
 logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = Path(".cellspatio") / "sessions.db"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 6
 LEGACY_WORKSPACE_ID = "legacy"
 
 DEFAULT_SESSION_TITLE = "新会话"
@@ -77,6 +78,16 @@ CREATE TABLE IF NOT EXISTS projects (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     archived_at TEXT
+);
+CREATE TABLE IF NOT EXISTS project_backgrounds (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL DEFAULT 0,
+    species TEXT,
+    tissue TEXT,
+    research_question TEXT,
+    experimental_design TEXT,
+    method_preferences TEXT,
+    updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -245,6 +256,25 @@ CREATE TABLE IF NOT EXISTS sc_marker_reviews (
 );
 """
 
+_ANNOTATIONS_DDL = """
+CREATE TABLE IF NOT EXISTS sc_cluster_annotations (
+    annotation_id TEXT PRIMARY KEY,
+    cluster_attempt_id TEXT NOT NULL REFERENCES sc_cluster_attempts(attempt_id) ON DELETE CASCADE,
+    marker_attempt_id TEXT NOT NULL REFERENCES sc_marker_attempts(attempt_id) ON DELETE CASCADE,
+    marker_review_id TEXT NOT NULL REFERENCES sc_marker_reviews(review_id) ON DELETE CASCADE,
+    cluster_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('label', 'unknown')),
+    label TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence_version TEXT NOT NULL,
+    record_version TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(cluster_attempt_id, marker_attempt_id, marker_review_id, cluster_id, kind, label, reason, evidence_version)
+);
+"""
+
+SCHEMA = SCHEMA + _ANNOTATIONS_DDL
+
 
 def _migrate_schema(conn: sqlite3.Connection) -> None:
     """旧库补列并建索引：CREATE TABLE IF NOT EXISTS 不会修改既有 sessions 表。"""
@@ -292,6 +322,13 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_access_tokens_workspace ON access_tokens(workspace_id)"
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at)")
+    annotations = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='sc_cluster_annotations'"
+    ).fetchone()
+    if annotations and "marker_review_id, cluster_id" not in annotations[0]:
+        # 未发布的 v5 表只有旧唯一键；重建以允许同一判断绑定新复核。
+        conn.execute("DROP TABLE sc_cluster_annotations")
+        conn.executescript(_ANNOTATIONS_DDL)
 
 
 def _decode_results(text: str | None) -> dict[str, Any] | None:
@@ -323,6 +360,21 @@ def _running_stage(conn: sqlite3.Connection, session_id: str) -> str | None:
         if conn.execute(sql, (session_id,)).fetchone():
             return spec.label
     return None
+
+
+def _background_payload(project_id: str, row: sqlite3.Row | None) -> dict[str, Any]:
+    """数据库行 → API 形状；未保存过时给出版本 0 与空字段。"""
+    if row is None:
+        return {
+            "project_id": project_id,
+            "version": 0,
+            "updated_at": None,
+            **dict.fromkeys(FIELD_NAMES),
+        }
+    return {
+        "project_id": project_id,
+        **{key: row[key] for key in ("version", *FIELD_NAMES, "updated_at")},
+    }
 
 
 class SessionStore:
@@ -700,6 +752,84 @@ class SessionStore:
                 ).fetchone()
         return dict(row) if row else None
 
+    def get_project_background(self, project_id: str) -> dict[str, Any]:
+        """研究背景；从未保存时返回版本 0 与空字段。"""
+        with self._conn() as conn:
+            self._background_project(conn, project_id)
+            row = conn.execute(
+                "SELECT * FROM project_backgrounds WHERE project_id=?", (project_id,)
+            ).fetchone()
+        return _background_payload(project_id, row)
+
+    def save_project_background(
+        self, project_id: str, values: dict[str, str | None]
+    ) -> dict[str, Any]:
+        """整体替换五个字段并递增版本。"""
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._background_project(conn, project_id)
+            conn.execute(
+                "INSERT INTO project_backgrounds "
+                "(project_id, version, species, tissue, research_question, "
+                "experimental_design, method_preferences, updated_at) "
+                "VALUES (?, 1, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(project_id) DO UPDATE SET version=version+1, "
+                "species=excluded.species, tissue=excluded.tissue, "
+                "research_question=excluded.research_question, "
+                "experimental_design=excluded.experimental_design, "
+                "method_preferences=excluded.method_preferences, "
+                "updated_at=excluded.updated_at",
+                (
+                    project_id,
+                    values.get("species"),
+                    values.get("tissue"),
+                    values.get("research_question"),
+                    values.get("experimental_design"),
+                    values.get("method_preferences"),
+                    _now(),
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM project_backgrounds WHERE project_id=?", (project_id,)
+            ).fetchone()
+        return _background_payload(project_id, row)
+
+    def clear_project_background(self, project_id: str) -> dict[str, Any]:
+        """清空字段并递增版本；项目与会话不受影响。"""
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._background_project(conn, project_id)
+            conn.execute(
+                "INSERT INTO project_backgrounds "
+                "(project_id, version, species, tissue, research_question, "
+                "experimental_design, method_preferences, updated_at) "
+                "VALUES (?, 1, NULL, NULL, NULL, NULL, NULL, ?) "
+                "ON CONFLICT(project_id) DO UPDATE SET version=version+1, "
+                "species=NULL, tissue=NULL, research_question=NULL, "
+                "experimental_design=NULL, method_preferences=NULL, updated_at=excluded.updated_at",
+                (project_id, _now()),
+            )
+            row = conn.execute(
+                "SELECT * FROM project_backgrounds WHERE project_id=?", (project_id,)
+            ).fetchone()
+        return _background_payload(project_id, row)
+
+    def _background_project(self, conn: sqlite3.Connection, project_id: str) -> sqlite3.Row:
+        """校验项目可见且未归档；供背景读写共用。"""
+        sql = "SELECT * FROM projects WHERE id=?"
+        params: list[Any] = [project_id]
+        if self.workspace_id is not None:
+            sql += " AND workspace_id=?"
+            params.append(self.workspace_id)
+        row = conn.execute(sql, params).fetchone()
+        if row is None:
+            if conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+                raise StoreError("forbidden", "无权访问该项目")
+            raise StoreError("not_found", "项目不存在")
+        if row["archived_at"]:
+            raise StoreError("conflict", "项目已归档")
+        return row
+
     def update_project(
         self,
         project_id: str,
@@ -991,6 +1121,24 @@ class SessionStore:
                 return []
             rows = conn.execute(
                 "SELECT * FROM qc_runs WHERE session_id=? ORDER BY rowid", (session_id,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_project_runs(self, project_id: str) -> list[dict[str, Any]]:
+        """跨会话列出项目运行（含归档会话），最新在前。"""
+        clauses = ["s.project_id = ?"]
+        params: list[Any] = [project_id]
+        if self.workspace_id is not None:
+            clauses.append("s.workspace_id = ?")
+            params.append(self.workspace_id)
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT q.run_id, q.session_id, s.title AS session_title, "
+                "s.archived_at AS session_archived_at, s.project_id "
+                "FROM qc_runs q JOIN sessions s ON s.id = q.session_id "
+                f"WHERE {' AND '.join(clauses)} "
+                "ORDER BY q.rowid DESC",
+                params,
             ).fetchall()
         return [dict(row) for row in rows]
 

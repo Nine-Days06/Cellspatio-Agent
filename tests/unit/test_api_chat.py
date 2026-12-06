@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import threading
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from src.api import session_locks
 from src.api.app import create_app
@@ -35,6 +37,25 @@ def _stream(client, session_id: str, prompt: str):
         for line in response.text.splitlines()
         if line.startswith("data: ")
     ]
+
+
+def _stream_body(client: TestClient, body: dict[str, Any]) -> tuple[Response, list[dict[str, Any]]]:
+    response = client.post("/api/chat", json=body)
+    return response, [
+        json.loads(line[len("data: ") :])
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def _project_session(client) -> tuple[str, str]:
+    project = client.post("/api/projects", json={"label": "研究项目"}).json()["project"]
+    session = client.post("/api/sessions", json={"project_id": project["id"]}).json()["session"]
+    client.put(
+        f"/api/projects/{project['id']}/background",
+        json={"species": "人", "tissue": "肝", "research_question": "比较两组"},
+    )
+    return project["id"], session["id"]
 
 
 def test_stream_emits_user_message_and_done_sequence(client):
@@ -68,7 +89,7 @@ def test_stream_emits_tool_status_with_label(client):
 
     events = _stream(client, sid, "做差异表达")
 
-    assert events[0] == {
+    assert {key: events[0][key] for key in ("type", "name", "phase", "label")} == {
         "type": "tool_status",
         "name": "run_analysis",
         "phase": "start",
@@ -201,7 +222,9 @@ def test_runtime_exception_becomes_error_event(client):
 
     events = _stream(client, sid, "问个问题")
 
-    assert events[-1] == {"type": "error", "message": "知识库炸了", "retryable": True}
+    assert events[-1]["type"] == "error"
+    assert events[-1]["message"] == "知识库炸了"
+    assert events[-1]["retryable"] is True
     # error 事件产生后锁必须已释放，否则后续请求全部 409
     assert session_lock(sid).acquire(blocking=False) is True
     session_lock(sid).release()
@@ -256,7 +279,8 @@ def test_reasoning_delta_is_not_persisted_as_partial_answer(client):
 
     events = _stream(client, sid, "问个问题")
 
-    assert events[0] == {"type": "delta", "text": "先分析", "source": "reasoning"}
+    assert events[0]["type"] == "delta"
+    assert (events[0]["text"], events[0]["source"]) == ("先分析", "reasoning")
     assert events[-1]["type"] == "error"
     stored = SessionStore().get_messages(sid)
     assert stored[-1]["content"] == "正式一半"
@@ -274,6 +298,19 @@ def test_legacy_mode_field_no_longer_selects_a_strict_path(client):
     assert response.status_code == 200
     assert runtime.calls[0]["user_input"] == "hi"
     assert SessionStore().get_messages(sid)[-1]["results"]["chat_mode"] == "chat"
+
+
+def test_discussion_flag_reaches_runtime(client):
+    sid = _new_session(client)
+    runtime = FakeRuntime()
+    client.app.state.agent.agent_runtime = runtime
+
+    response, _ = _stream_body(
+        client, {"session_id": sid, "prompt": "比较候选方法", "discussion": True}
+    )
+
+    assert response.status_code == 200
+    assert runtime.calls[0]["discussion"] is True
 
 
 def test_stream_returns_evidence_package(client, monkeypatch):
@@ -323,7 +360,8 @@ def test_search_turn_streams_reasoning_with_source(client):
 
     events = _stream(client, sid, "TP53 的功能是什么？")
 
-    assert events[0] == {"type": "delta", "text": "先核对证据", "source": "reasoning"}
+    assert events[0]["type"] == "delta"
+    assert (events[0]["text"], events[0]["source"]) == ("先核对证据", "reasoning")
     assert events[-1]["type"] == "done"
     assert "先核对证据" not in events[-1]["message"]["content"]
     stored = SessionStore().get_messages(sid)
@@ -351,3 +389,336 @@ def test_route_wires_auto_name_hook_to_first_turn(client):
 
     session = SessionStore().get_session(sid)
     assert (session["title"], session["title_source"]) == ("PBMC 质控", "model")
+
+
+def test_research_context_injected_once_without_persisting(client):
+    project_id, sid = _project_session(client)
+    runtime = FakeRuntime(
+        default={"status": "success", "type": "general_response", "message": "回答"}
+    )
+    client.app.state.agent.agent_runtime = runtime
+    selection = {"project_id": project_id, "version": 1, "fields": ["species"]}
+
+    response, events = _stream_body(
+        client,
+        {"session_id": sid, "prompt": "解释数据", "research_context": selection},
+    )
+    assert response.status_code == 200
+    assert events[-1]["type"] == "done"
+    context = runtime.calls[0]["context"]
+    assert "research_context" not in context
+    assert "物种：人" in runtime.calls[0]["research_context"]
+    assert "肝" not in runtime.calls[0]["research_context"]
+    assert [m["content"] for m in SessionStore().get_messages(sid)] == ["解释数据", "回答"]
+
+    _stream(client, sid, "继续")
+    assert runtime.calls[1]["research_context"] is None
+
+
+def test_research_context_injected_with_discussion(client):
+    project_id, sid = _project_session(client)
+    runtime = FakeRuntime(
+        default={"status": "success", "type": "general_response", "message": "回答"}
+    )
+    client.app.state.agent.agent_runtime = runtime
+    selection = {"project_id": project_id, "version": 1, "fields": ["species"]}
+
+    response, events = _stream_body(
+        client,
+        {
+            "session_id": sid,
+            "prompt": "解释数据",
+            "research_context": selection,
+            "discussion": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert events[-1]["type"] == "done"
+    assert runtime.calls[0]["discussion"] is True
+    assert "物种：人" in runtime.calls[0]["research_context"]
+    assert "肝" not in runtime.calls[0]["research_context"]
+
+
+def test_research_context_version_or_project_mismatch_rejects_turn(client):
+    project_id, sid = _project_session(client)
+    runtime = FakeRuntime()
+    client.app.state.agent.agent_runtime = runtime
+
+    stale = _stream_body(
+        client,
+        {
+            "session_id": sid,
+            "prompt": "解释数据",
+            "research_context": {"project_id": project_id, "version": 0, "fields": ["species"]},
+        },
+    )[0]
+    assert stale.status_code == 409
+    assert "版本" in stale.json()["detail"]
+
+    wrong = _stream_body(
+        client,
+        {
+            "session_id": sid,
+            "prompt": "解释数据",
+            "research_context": {"project_id": "other", "version": 1, "fields": ["species"]},
+        },
+    )[0]
+    assert wrong.status_code == 409
+    assert runtime.calls == []
+    assert SessionStore().get_messages(sid) == []
+
+
+def test_research_context_deleted_after_preview_rejects_with_clear_message(client):
+    project_id, sid = _project_session(client)
+    runtime = FakeRuntime()
+    client.app.state.agent.agent_runtime = runtime
+    client.delete(f"/api/projects/{project_id}/background")
+
+    response = _stream_body(
+        client,
+        {
+            "session_id": sid,
+            "prompt": "解释数据",
+            "research_context": {"project_id": project_id, "version": 1, "fields": ["species"]},
+        },
+    )[0]
+    assert response.status_code == 409
+    assert "已删除" in response.json()["detail"]
+    assert runtime.calls == []
+    assert SessionStore().get_messages(sid) == []
+
+
+def _resume(client, turn_id: str, after: int = 0):
+    response = client.get(f"/api/chat/turns/{turn_id}", params={"after": after})
+    return response, [
+        json.loads(line[len("data: ") :])
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def test_turn_id_is_stable_and_replay_does_not_rerun(client):
+    sid = _new_session(client)
+    runtime = FakeRuntime(events=[{"type": "delta", "text": "答"}])
+    client.app.state.agent.agent_runtime = runtime
+    body = {"session_id": sid, "prompt": "问题", "submission_id": "sub-1"}
+
+    first, events = _stream_body(client, body)
+    second, replayed = _stream_body(client, body)
+
+    turn_id = first.headers["x-turn-id"]
+    assert second.headers["x-turn-id"] == turn_id
+    assert [event["type"] for event in events] == ["delta", "done"]
+    assert replayed == events
+    assert len(runtime.calls) == 1
+    assert len(SessionStore().get_messages(sid)) == 2
+
+
+def test_same_submission_with_different_prompt_is_409(client):
+    sid = _new_session(client)
+    _stream_body(client, {"session_id": sid, "prompt": "第一版", "submission_id": "sub-2"})
+
+    response, _ = _stream_body(
+        client, {"session_id": sid, "prompt": "第二版", "submission_id": "sub-2"}
+    )
+
+    assert response.status_code == 409
+    assert "内容不一致" in response.json()["detail"]
+
+
+def test_evicted_submission_returns_410_without_rerun(client, monkeypatch):
+    """回合被保留窗口淘汰后，同身份重试不能悄悄再跑一次模型。"""
+    from src.api import turn_registry as registry_module
+
+    monkeypatch.setattr(registry_module, "MAX_FINISHED_TURNS", 1)
+    sid = _new_session(client)
+    runtime = FakeRuntime()
+    client.app.state.agent.agent_runtime = runtime
+    _stream_body(client, {"session_id": sid, "prompt": "问题", "submission_id": "late"})
+    _stream_body(client, {"session_id": sid, "prompt": "另一问", "submission_id": "other"})
+    calls = len(runtime.calls)
+
+    response, _ = _stream_body(
+        client, {"session_id": sid, "prompt": "问题", "submission_id": "late"}
+    )
+
+    assert response.status_code == 410
+    assert "已保存" in response.json()["detail"]
+    assert len(runtime.calls) == calls
+
+
+def test_resume_replays_after_cursor_without_persisting(client):
+    sid = _new_session(client)
+    client.app.state.agent.agent_runtime = FakeRuntime(
+        events=[{"type": "delta", "text": "一"}, {"type": "delta", "text": "二"}]
+    )
+    first, events = _stream_body(client, {"session_id": sid, "prompt": "问题"})
+    turn_id = first.headers["x-turn-id"]
+
+    response, resumed = _resume(client, turn_id, after=1)
+
+    assert response.status_code == 200
+    assert [event["cursor"] for event in events] == [1, 2, 3]
+    assert [event["cursor"] for event in resumed] == [2, 3]
+    assert len(SessionStore().get_messages(sid)) == 2
+
+
+def test_resume_rejects_expired_or_unknown_turn(client):
+    unknown, _ = _resume(client, "does-not-exist")
+    assert unknown.status_code == 410
+    assert "已保存" in unknown.json()["detail"]
+
+    sid = _new_session(client)
+    first, _ = _stream_body(client, {"session_id": sid, "prompt": "问题"})
+    from src.api.turn_registry import turn_registry
+
+    turn = turn_registry.get(first.headers["x-turn-id"])
+    turn.trimmed_before = 5
+    expired, _ = _resume(client, turn.turn_id, after=0)
+    assert expired.status_code == 410
+
+
+def test_resume_rejects_turn_from_another_workspace(client):
+    sid = _new_session(client)
+    first, _ = _stream_body(client, {"session_id": sid, "prompt": "问题"})
+
+    other = TestClient(create_app(FakeAgent()))
+    response, _ = _resume(other, first.headers["x-turn-id"])
+
+    assert response.status_code == 404
+
+
+def test_stop_turn_is_idempotent_and_only_affects_that_turn(client):
+    sid = _new_session(client)
+    first, events = _stream_body(client, {"session_id": sid, "prompt": "问题"})
+    turn_id = first.headers["x-turn-id"]
+
+    stopped = client.post(f"/api/chat/turns/{turn_id}/stop", json={"session_id": sid})
+    again = client.post(f"/api/chat/turns/{turn_id}/stop", json={"session_id": sid})
+
+    assert stopped.status_code == 200 and stopped.json()["stopped"] is True
+    assert again.status_code == 200
+    assert events[-1]["type"] == "done"
+
+
+def test_stop_turn_requires_matching_session(client):
+    sid = _new_session(client)
+    first, _ = _stream_body(client, {"session_id": sid, "prompt": "问题"})
+
+    response = client.post(
+        f"/api/chat/turns/{first.headers['x-turn-id']}/stop", json={"session_id": "other"}
+    )
+
+    assert response.status_code == 404
+
+
+def test_restart_makes_previous_turn_unrecoverable(client):
+    sid = _new_session(client)
+    first, _ = _stream_body(client, {"session_id": sid, "prompt": "问题"})
+    turn_id = first.headers["x-turn-id"]
+
+    with TestClient(create_app(FakeAgent())):
+        pass
+
+    response, _ = _resume(client, turn_id)
+    assert response.status_code == 410
+
+
+class _GatedRuntime:
+    """发出首条事件后阻塞，直到测试放行；用于验证停止与断线语义。"""
+
+    def __init__(self, started: threading.Event, release: threading.Event):
+        self.started = started
+        self.release = release
+        self.calls: list[dict[str, Any]] = []
+
+    def execute(
+        self,
+        user_input,
+        context=None,
+        on_event=None,
+        research_context=None,
+        discussion: bool = False,
+    ):
+        self.calls.append(
+            {
+                "user_input": user_input,
+                "context": context,
+                "discussion": discussion,
+            }
+        )
+        if on_event is not None and not on_event({"type": "delta", "text": "半截"}):
+            return {"status": "aborted", "type": "general_response", "message": "已中断"}
+        self.started.set()
+        self.release.wait(10)
+        if on_event is not None and not on_event({"type": "delta", "text": "续"}):
+            return {"status": "aborted", "type": "general_response", "message": "已中断"}
+        return {"status": "success", "type": "general_response", "message": "完整回答"}
+
+
+def _wait_for_messages(sid: str, count: int) -> list[dict[str, Any]]:
+    for _ in range(200):
+        stored = SessionStore().get_messages(sid)
+        if len(stored) >= count:
+            return stored
+        threading.Event().wait(0.05)
+    return SessionStore().get_messages(sid)
+
+
+def test_stop_mid_turn_ends_with_done_and_keeps_partial(client):
+    started, release = threading.Event(), threading.Event()
+    client.app.state.agent.agent_runtime = _GatedRuntime(started, release)
+    sid = _new_session(client)
+
+    with client.stream("POST", "/api/chat", json={"session_id": sid, "prompt": "问题"}) as response:
+        turn_id = response.headers["x-turn-id"]
+        first = next(line for line in response.iter_lines() if line.startswith("data: "))
+        assert json.loads(first[len("data: ") :])["type"] == "delta"
+        assert started.wait(10)
+        assert (
+            client.post(f"/api/chat/turns/{turn_id}/stop", json={"session_id": sid}).status_code
+            == 200
+        )
+        release.set()
+
+    stored = _wait_for_messages(sid, 2)
+    assert [m["content"] for m in stored] == ["问题", "半截\n\n（已中断）"]
+    resumed, events = _resume(client, turn_id, after=1)
+    assert resumed.status_code == 200
+    assert events[-1]["type"] == "done"
+    assert events[-1]["message"]["content"] == "半截\n\n（已中断）"
+
+
+def test_client_disconnect_does_not_abort_turn(client):
+    started, release = threading.Event(), threading.Event()
+    runtime = _GatedRuntime(started, release)
+    client.app.state.agent.agent_runtime = runtime
+    sid = _new_session(client)
+
+    with client.stream("POST", "/api/chat", json={"session_id": sid, "prompt": "问题"}) as response:
+        turn_id = response.headers["x-turn-id"]
+        next(line for line in response.iter_lines() if line.startswith("data: "))
+        assert started.wait(10)
+
+    release.set()
+    assert [m["content"] for m in _wait_for_messages(sid, 2)] == ["问题", "完整回答"]
+    resumed, events = _resume(client, turn_id, after=1)
+    assert resumed.status_code == 200
+    assert events[-1]["message"]["content"] == "完整回答"
+
+
+def test_every_event_carries_monotonic_cursor_and_turn_header(client):
+    """SSE 契约：X-Turn-Id 稳定，事件游标从 1 起严格递增且只出现在响应体。"""
+    sid = _new_session(client)
+    client.app.state.agent.agent_runtime = FakeRuntime(
+        events=[
+            {"type": "delta", "text": "一"},
+            {"type": "tool_status", "name": "run_analysis", "phase": "start"},
+        ]
+    )
+
+    first, events = _stream_body(client, {"session_id": sid, "prompt": "问题"})
+
+    assert first.headers["x-turn-id"]
+    assert [event["cursor"] for event in events] == list(range(1, len(events) + 1))

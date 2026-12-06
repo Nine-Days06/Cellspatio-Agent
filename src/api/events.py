@@ -1,6 +1,7 @@
 """SSE 事件契约：统一构造、帧序列化、图表与消息的线路编码。
 
-事件类型共 7 类（与前端共享契约）：
+事件类型共 7 类（与前端共享契约）；每条事件另带 `cursor`（从 1 起单调递增，
+由 `src/api/turn_registry.py` 分配），用于断线续接时按 `after` 去重补发：
 - delta        {text, source?}                 LLM 逐块输出；source=reasoning 表示思考
 - tool_status  {name, phase, label, count?}    tool-calling 循环过程；count 为检索结果条数
 - confirm_card {kind, payload}                 needs_script / needs_data_confirmation

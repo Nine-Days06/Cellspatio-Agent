@@ -4,6 +4,7 @@ import type {
   DataCardPayload,
   MessagesResponse,
   ScriptCardPayload,
+  WireMessage,
 } from '@/lib/types'
 
 export type HistoryLoader = (
@@ -15,6 +16,8 @@ export interface HistoryAcceptance {
   data: MessagesResponse
   busy: boolean
   currentSessionId: string | null
+  /** 当前已显示的消息：含快照里没有的服务端消息时，说明快照更旧。 */
+  history?: WireMessage[]
 }
 
 export interface SessionCards {
@@ -52,10 +55,12 @@ export class SessionWorkspace {
   }
 
   /** 仅允许匹配会话、非 busy 且本次激活尚未接纳的响应落地。 */
-  acceptsHistory({ data, busy, currentSessionId }: HistoryAcceptance): boolean {
+  acceptsHistory({ data, busy, currentSessionId, history = [] }: HistoryAcceptance): boolean {
     if (busy || currentSessionId !== data.session.id || this.acceptedHistory === data) {
       return false
     }
+    const ids = new Set(data.messages.map((message) => message.id))
+    if (history.some((message) => message.id > 0 && !ids.has(message.id))) return false
     this.activeSessionId = currentSessionId
     this.acceptedHistory = data
     return true

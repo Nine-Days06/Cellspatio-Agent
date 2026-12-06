@@ -47,16 +47,108 @@ KNOWLEDGE_OMITTED_SOURCES_NOTE = (
     "工具结果超出预算，已省略 {count} 个来源；next_cursor 已清空，请缩小查询。"
 )
 KNOWLEDGE_UNAVAILABLE = "knowledge_unavailable"
+KNOWLEDGE_DISABLED = "knowledge_disabled"
+KNOWLEDGE_UNCONFIGURED = "knowledge_unconfigured"
 INSUFFICIENT_EVIDENCE = "insufficient_evidence"
 CITATION_INVALID = "citation_invalid"
 CITATION_INVALID_MESSAGE = (
     "已检索到证据，但回答未通过引用校验。请展开证据面板查看本轮证据，然后重试。"
 )
 UNAVAILABLE_MESSAGE = "知识检索服务暂时不可用，请稍后重试。"
+KNOWLEDGE_DISABLED_MESSAGE = "知识库已禁用，请在配置中启用检索后端后重试。"
+KNOWLEDGE_UNCONFIGURED_MESSAGE = "知识库未配置，请先配置检索后端后重试。"
 CITATION_RETRY_NOTE = (
     "上一版回答未通过引用校验：至少引用一条本轮真实存在的 [E#] 编号，"
     "且不得出现不存在的编号；只使用对话中已返回的证据，不要再次调用工具。"
 )
+DISCUSSION_SYSTEM_NOTE = (
+    "\n\n## 本轮模式：只读方法讨论\n"
+    "只进行方法讨论，不执行分析，也不生成或改写分析脚本。\n"
+    "- 先判断用户要区分细胞亚群（找簇 marker），还是比较同一细胞类型在不同条件下的表达；"
+    "二者不能混用。\n"
+    "- 条件差异至少需要比较目标、独立实验单位及每组数目、配对或关键混杂、数据形态和"
+    "样本/细胞类型标注。优先追问最影响判断的缺口；信息足够时直接给出建议。\n"
+    "- 建议须说明适用条件、限制和下一步需要核对的事实；可给首选、条件备选或当前不适用，"
+    "并解释理由。\n"
+    "- 细胞数和技术重复不是独立样本数；同一文献命中数量不代表推荐强度。单组无独立重复、"
+    "只有技术重复、或分组与批次完全混杂时，明确说明能支持与不能支持的推断。\n"
+    "- 每个关键方法判断都要用本轮检索到的 [E#] 支撑，并区分文献事实、对当前设计的推断、"
+    "仍待核对的信息；来源有分歧时说明各自条件。\n"
+    "- 用户补充或修正独立样本数、配对、分组或数据形态后，先重述变更后的事实，再给出更新"
+    "建议，并说明哪项事实改变了判断；不要沿用已被修正的旧事实。\n"
+    "- 回答中明确区分本会话已明确的事实、模型推断和仍需用户核对的信息。历史轮次的 [E#] "
+    "只属于那一轮，不追改也不在新回答中复用；本轮引用只使用本轮检索返回的编号。\n"
+    "- 讨论、选用作依据和批准执行是三个动作；用户赞同建议也不等于选用或批准，不生成"
+    "执行确认卡，也不产生分析运行或科学复核事实。\n"
+    "- 检索词只写公开的方法和设计术语；不要包含项目名、样本标识、路径、结果或运行记忆。"
+)
+DISCUSSION_BLOCK_NOTE = (
+    "只读讨论模式：该工具不会执行。请仅基于文献检索结果回答方法问题，并说明证据边界。"
+)
+_LOCAL_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|(?:^|\s)(?:\.\.?[\\/]|/))[^\s，。；、,;]*")
+_FILE_NAME_RE = re.compile(
+    r"\b[\w.-]+\.(?:csv|tsv|txt|xlsx?|json|h5|h5ad|rds|pdf|png|jpe?g|svg|py|r|md|zip)\b",
+    re.IGNORECASE,
+)
+_SAMPLE_ID_RE = re.compile(
+    r"\b(?:sample|donor|patient|subject|library|batch|run)[-_ ]?\d+\b", re.IGNORECASE
+)
+_HEX_ID_RE = re.compile(r"\b[0-9a-f]{16,}\b", re.IGNORECASE)
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_IP_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+_EMAIL_RE = re.compile(r"\b\S+@\S+\b")
+PUBLIC_DISCUSSION_QUERY_FALLBACK = "single-cell differential expression methods"
+PUBLIC_DISCUSSION_QUERY_TERMS = (
+    "single-cell",
+    "single cell",
+    "scRNA-seq",
+    "RNA-seq",
+    "differential expression",
+    "DESeq2",
+    "edgeR",
+    "limma",
+    "voom",
+    "Seurat",
+    "scanpy",
+    "Wilcoxon",
+    "MAST",
+    "muscat",
+    "pseudobulk",
+    "pseudotime",
+    "trajectory",
+    "UMAP",
+    "PCA",
+    "clustering",
+    "batch effect",
+    "paired",
+    "independent sample",
+    "technical replicate",
+    "cell type",
+    "marker",
+    "annotation",
+    "spatial transcriptomics",
+    "normalization",
+    "scaling",
+    "enrichment",
+    "单细胞",
+    "空间转录组",
+    "差异表达",
+    "拟时序",
+    "轨迹",
+    "降维",
+    "聚类",
+    "批次效应",
+    "配对",
+    "独立样本",
+    "技术重复",
+    "细胞类型",
+    "标记基因",
+    "注释",
+    "归一化",
+    "标准化",
+    "富集分析",
+)
+PUBLIC_DISCUSSION_QUERY_MAX_CHARS = 300
 _CITATION_RE = re.compile(r"\[(E\d+)\]")
 _CLAIMS_BLOCK_RE = re.compile(r"\n?```claims\s*(.*?)\s*```", re.DOTALL)
 PUBLIC_EVIDENCE_FIELDS = (
@@ -122,6 +214,32 @@ ABORTED_RESULT: dict[str, Any] = {
 # 流式模式下的终态集合：needs_input/no_results 需让 LLM 再跑一轮生成面向用户的回复，
 # 因此只是 TERMINAL_STATUSES 的子集；与枚举同步，避免两处手写清单漂移。
 STREAM_TERMINAL_STATUSES: frozenset[str] = TERMINAL_STATUSES - {"needs_input", "no_results"}
+
+
+def public_discussion_query(query: str) -> str:
+    """远程方法讨论只保留公开术语，剔除路径、文件名、样本标识与项目资料。"""
+    clean = _EMAIL_RE.sub(" ", str(query or ""))
+    clean = _URL_RE.sub(" ", clean)
+    clean = _LOCAL_PATH_RE.sub(" ", clean)
+    clean = _FILE_NAME_RE.sub(" ", clean)
+    clean = _SAMPLE_ID_RE.sub(" ", clean)
+    clean = _HEX_ID_RE.sub(" ", clean)
+    clean = _IP_RE.sub(" ", clean)
+    matched = [
+        (clean.lower().find(term.lower()), term)
+        for term in PUBLIC_DISCUSSION_QUERY_TERMS
+        if term.lower() in clean.lower()
+    ]
+    terms = [term for _, term in sorted(matched)]
+    unique = []
+    for term in terms:
+        if any(term.lower() in kept.lower() for kept in unique):
+            continue
+        unique.append(term)
+    clean = " ".join(unique)
+    if not clean:
+        return PUBLIC_DISCUSSION_QUERY_FALLBACK
+    return clean[:PUBLIC_DISCUSSION_QUERY_MAX_CHARS]
 
 
 @dataclass
@@ -207,12 +325,15 @@ class AgentRuntime:
         user_input: str,
         context: dict[str, Any] | None = None,
         on_event: Callable[[dict], bool] | None = None,
+        research_context: str | None = None,
+        discussion: bool = False,
     ) -> dict[str, Any]:
         """执行一轮 tool-calling。
 
         on_event 为 None 时与改造前逐字节等价（create 不带 stream 键）。
         非 None 时走流式：逐 chunk 推 delta / tool_status；回调返回 False 视为
         客户端已断开，在下一个检查点（delta 之后、dispatch 之前）安全中止。
+        ``discussion=True`` 时仅开放 search_knowledge，模型跳过工具时补一次检索。
 
         循环不设固定轮数，以下任一条件收口：模型给出最终回答、人工终态、
         连续/重复的工具调用、工具结果累计预算用尽、客户端中止。
@@ -224,11 +345,27 @@ class AgentRuntime:
         context.setdefault("last_user_input", user_input)
 
         if self.llm_client is None:
+            if discussion:
+                return {
+                    "status": "error",
+                    "type": "general_response",
+                    "message": "只读讨论模式不可用：缺少模型客户端。",
+                }
             return self._legacy_fallback(user_input, context)
 
-        hint = self._route_hint(user_input)
-        messages = self._build_messages(user_input, context, hint=hint)
+        hint = None if discussion else self._route_hint(user_input)
+        messages = self._build_messages(
+            user_input,
+            context,
+            hint=hint,
+            research_context=research_context,
+            discussion=discussion,
+        )
         schemas = build_tool_schemas()
+        if discussion:
+            schemas = [
+                schema for schema in schemas if schema["function"]["name"] == "search_knowledge"
+            ]
         # 只有本轮已经检索过，最终回答才缓冲到校验后；未检索的普通对话保持逐字流式。
         buffering = False
         dispatched: dict[str, Any] | None = None
@@ -273,6 +410,76 @@ class AgentRuntime:
                         return dict(ABORTED_RESULT)
 
                 if not tool_calls:
+                    if discussion and not trace.searched:
+                        # 讨论模式至少检索一次：模型跳过工具时由运行器补一次，
+                        # 避免无来源的建议绕过引用校验。
+                        tool_id = f"discussion-search-{len(trace.queries) + 1}"
+                        arguments = json.dumps({"query": user_input}, ensure_ascii=False)
+                        tool_call = SimpleNamespace(
+                            id=tool_id,
+                            type="function",
+                            function=SimpleNamespace(name="search_knowledge", arguments=arguments),
+                        )
+                        seen_signatures.add(self._tool_signature(tool_call))
+                        if on_event is not None and not on_event(
+                            self._tool_status_event("search_knowledge", "start")
+                        ):
+                            return dict(ABORTED_RESULT)
+                        result = self._dispatch(tool_call, user_input, context, discussion=True)
+                        if (
+                            result.get("status") in TERMINAL_STATUSES
+                            and result.get(CONTINUE_TOOL_LOOP_FLAG) is not True
+                        ):
+                            if on_event is not None:
+                                on_event(self._tool_status_event("search_knowledge", "end", result))
+                            return result
+                        result, added_evidence = self._merge_evidence(
+                            result, next_evidence_number, seen_chunks
+                        )
+                        next_evidence_number += added_evidence
+                        trace.absorb(result, user_input)
+                        buffering = True
+                        dispatched = result
+                        self._collect_artifacts(artifacts, result)
+                        if (
+                            on_event is not None
+                            and on_event(self._tool_status_event("search_knowledge", "end", result))
+                            is False
+                        ):
+                            disconnected = True
+                        remaining_chars = budget_chars - spent_chars
+                        payload = self._tool_payload(
+                            result, min(result_limit_chars, max(remaining_chars, 0))
+                        )
+                        spent_chars += max(len(payload), TOOL_CALL_OVERHEAD_CHARS)
+                        if spent_chars >= budget_chars:
+                            force_answer = True
+                        messages = messages + [
+                            {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": tool_id,
+                                        "type": "function",
+                                        "function": {
+                                            "name": "search_knowledge",
+                                            "arguments": arguments,
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "role": "tool",
+                                "tool_call_id": tool_id,
+                                "content": payload,
+                            },
+                        ]
+                        if force_answer:
+                            messages = messages + [
+                                {"role": "user", "content": BUDGET_EXHAUSTED_NOTE}
+                            ]
+                        continue
                     content = message.content or ""
                     return self._finalize_answer(
                         content or "请尝试更具体的分析或知识问题。",
@@ -300,6 +507,30 @@ class AgentRuntime:
                 # 一期契约：只执行第一个工具；是否立即返回见下方
                 # 流式/非流式的终态集合判定（STREAM_TERMINAL_STATUSES）
                 name = tool_calls[0].function.name
+                if discussion and name != "search_knowledge":
+                    logger.warning("discussion mode blocked tool call: %s", name)
+                    if on_event is not None:
+                        on_event(
+                            self._tool_status_event(
+                                name,
+                                "end",
+                                {"status": "error", "message": "只读讨论模式不执行工具"},
+                            )
+                        )
+                    force_answer = True
+                    messages = messages + [
+                        self._tool_message_dict(message, tool_calls[0]),
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_calls[0].id,
+                            "content": DISCUSSION_BLOCK_NOTE,
+                        },
+                        {
+                            "role": "user",
+                            "content": DISCUSSION_BLOCK_NOTE,
+                        },
+                    ]
+                    continue
                 signature = self._tool_signature(tool_calls[0])
                 if signature in seen_signatures:
                     # 同一工具与参数已执行过：结果已在上下文中，不再执行副作用，强制收口。
@@ -311,7 +542,7 @@ class AgentRuntime:
 
                 if on_event is not None and not on_event(self._tool_status_event(name, "start")):
                     return dict(ABORTED_RESULT)
-                result = self._dispatch(tool_calls[0], user_input, context)
+                result = self._dispatch(tool_calls[0], user_input, context, discussion=discussion)
                 result, added_evidence = self._merge_evidence(
                     result, next_evidence_number, seen_chunks
                 )
@@ -373,6 +604,13 @@ class AgentRuntime:
                     "type": dispatched.get("type", "general_response"),
                     "message": "工具已执行，但后续回复生成失败；请勿直接重复执行，先检查已有结果。",
                     "results": dispatched.get("results", {}),
+                }
+            if discussion:
+                logger.warning("discussion tool-calling failed: %s", e)
+                return {
+                    "status": "error",
+                    "type": "general_response",
+                    "message": "只读讨论暂时不可用；请稍后重试。",
                 }
             logger.warning("tool-calling failed, fallback to legacy workflow: %s", e)
             return self._legacy_fallback(user_input, context)
@@ -587,10 +825,10 @@ class AgentRuntime:
         on_event: Callable[[dict], bool] | None,
         buffered: bool,
     ) -> dict[str, Any]:
-        """缓冲模式下把最终正文一次性发给前端；断连按中止处理。"""
+        """缓冲模式下把最终正文一次性发给前端；断连也保留已生成结果。"""
         if buffered and on_event is not None:
             if not on_event({"type": "delta", "text": result["message"]}):
-                return dict(ABORTED_RESULT)
+                return {**result, "status": "aborted"}
         return result
 
     @staticmethod
@@ -941,8 +1179,12 @@ class AgentRuntime:
         user_input: str,
         context: dict[str, Any],
         hint: dict[str, Any] | None = None,
+        research_context: str | None = None,
+        discussion: bool = False,
     ) -> list[dict[str, Any]]:
         system = build_system_prompt()
+        if discussion:
+            system += DISCUSSION_SYSTEM_NOTE
         if hint and hint.get("modality") and hint["modality"] != "general":
             lines = [
                 "\n\n## 任务路由提示（本地关键词分类，仅供参考）",
@@ -971,7 +1213,8 @@ class AgentRuntime:
         for msg in history:
             if msg.get("role") in ("user", "assistant") and msg.get("content"):
                 messages.append({"role": msg["role"], "content": msg["content"]})
-        messages.append({"role": "user", "content": user_input})
+        content = f"{research_context}\n\n---\n\n{user_input}" if research_context else user_input
+        messages.append({"role": "user", "content": content})
         return messages
 
     @staticmethod
@@ -997,6 +1240,7 @@ class AgentRuntime:
         tool_call,
         user_input: str,
         context: dict[str, Any],
+        discussion: bool = False,
     ) -> dict[str, Any]:
         name = tool_call.function.name
         try:
@@ -1007,6 +1251,11 @@ class AgentRuntime:
                 "type": "general_response",
                 "message": "工具参数不是合法 JSON，请换个说法重试。",
             }
+        if discussion and name == "search_knowledge":
+            args["include_run_memory"] = False
+            args["all_projects"] = False
+            if self._knowledge_backend_name() == "remote":
+                args["query"] = public_discussion_query(args.get("query", user_input))
 
         wm = self.workflow_manager
         if name == "run_analysis":
@@ -1038,6 +1287,21 @@ class AgentRuntime:
                 "continue_tool_loop": True,
             }
         if name == "search_knowledge" and knowledge_tool_enabled():
+            state = self._knowledge_backend_state()
+            if state != "enabled":
+                message = (
+                    KNOWLEDGE_DISABLED_MESSAGE
+                    if state == "disabled"
+                    else KNOWLEDGE_UNCONFIGURED_MESSAGE
+                )
+                return {
+                    "status": "error",
+                    "type": "general_response",
+                    "outcome": (
+                        KNOWLEDGE_DISABLED if state == "disabled" else KNOWLEDGE_UNCONFIGURED
+                    ),
+                    "message": message,
+                }
             return wm.search_knowledge_for_agent(
                 args.get("query", user_input),
                 context,
@@ -1056,3 +1320,49 @@ class AgentRuntime:
             "type": "general_response",
             "message": f"未知工具: {name}",
         }
+
+    def _knowledge_backend_name(self) -> str:
+        """返回当前知识后端名；测试替身或未配置时视为非远程。"""
+        settings = self._knowledge_settings()
+        if settings is None:
+            return ""
+        name = getattr(settings, "backend", None)
+        if name:
+            return str(name)
+        return ""
+
+    def _knowledge_settings(self) -> Any | None:
+        """读取后端设置；兼容 KnowledgeSettings 与 KnowledgeSettingsStore。"""
+        backend = getattr(self.workflow_manager, "knowledge_backend", None)
+        settings = getattr(backend, "settings", None)
+        if settings is None:
+            return None
+        get_settings = getattr(settings, "get", None)
+        if not callable(get_settings):
+            return settings
+        try:
+            return get_settings()
+        except Exception:  # noqa: BLE001 - 设置视图异常时按未配置处理
+            logger.warning("knowledge settings read failed", exc_info=True)
+            return None
+
+    def _knowledge_backend_state(self) -> Literal["disabled", "unconfigured", "enabled"]:
+        """区分显式关闭、未装配与可用，避免把配置问题都说成检索故障。"""
+        backend = getattr(self.workflow_manager, "knowledge_backend", None)
+        if backend is None:
+            return "unconfigured"
+        if getattr(backend, "settings", None) is None:
+            return "enabled"
+        name = self._knowledge_backend_name()
+        if name in {"off", "disabled"}:
+            return "disabled"
+        if not name:
+            return "unconfigured"
+        if name == "remote":
+            settings = self._knowledge_settings()
+            if not getattr(settings, "remote_url", "") or not getattr(settings, "remote_token", ""):
+                return "unconfigured"
+        available = getattr(backend, "backends", None)
+        if isinstance(available, dict) and name not in available:
+            return "unconfigured"
+        return "enabled"

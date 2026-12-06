@@ -81,6 +81,7 @@ class EvalWorkflow:
         """保存用例开关并初始化调用记录。"""
         self.case = case
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.knowledge_backend = SimpleNamespace(settings=SimpleNamespace(backend="local"))
 
     def search_knowledge_for_agent(
         self,
