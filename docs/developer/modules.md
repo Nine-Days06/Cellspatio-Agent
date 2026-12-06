@@ -25,8 +25,7 @@
 | `src/stage_defs.py` | 阶段名、产物目录名、失败阶段的唯一来源 |
 | `web/src/` | `pages` 页面、`lib` 传输/契约/阶段门禁、`store` zustand、`components` 交互 |
 | `pubmed-etl/` | PubMed 下载、过滤、LLM 验证、导出 |
-| `client/` | 便携客户端启动、引导与打包脚本 |
-| `desktop/` | Tauri 2 Windows 壳：窗口、sidecar 进程、端口、宿主令牌与日志 |
+| `desktop/` | Tauri 2 Windows 壳：窗口、sidecar、端口、令牌、日志；`build-staging.ps1`/`package.ps1` 构建安装包与便携 ZIP |
 
 ## 边界规则
 

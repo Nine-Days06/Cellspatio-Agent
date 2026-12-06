@@ -41,29 +41,22 @@ CellSpatio 用自然语言帮助你完成单细胞与空间/时序组学分析�
 
 ## 2. 安装与启动
 
-### 2.1 便携客户端（推荐，Windows）
+### 2.1 Windows 桌面版（推荐）
 
-便携客户端有两种包：
+Windows 分发只有两种 Tauri 产物：
 
 | 包 | 包含内容 | 首次启动 |
 |---|---|---|
-| **在线安装包** | 应用代码；不含 Python/R 运行时 | 运行 `bootstrap.ps1` 安装 Python 依赖并检查 R，再运行 `launch.cmd` |
-| **内置运行时包** | 应用代码 + CPython + R/Seurat | 双击 `launch.cmd` |
+| **Tauri 便携 ZIP** | 应用代码 + CPython + R/Seurat | 解压后双击 `CellSpatio.exe` |
+| **Tauri 安装包** | 应用代码 + CPython + R/Seurat | 按向导安装，从开始菜单启动 |
 
-1. 解压到用户可写目录，不要放在 `Program Files`。
-2. 在线安装包需要 Python 3.10+（或 `uv`）以及 R 4.6.x + Seurat/presto/uwot；
-   `bootstrap.ps1` 只安装 Python 依赖和检查 R，不会替你安装 R 包。
-3. 启动后浏览器打开 `http://127.0.0.1:8600`；数据在便携目录的 `data/`。
-4. 升级时把新包覆盖解压到同一目录，`data/` 不会被覆盖；不要先删目录。
+1. 便携 ZIP 解压到用户可写目录，不要放在 `Program Files`；安装包按向导安装。
+2. 便携版数据在程序目录的 `data/`；安装版默认数据在 `%LOCALAPPDATA%\cellspatio\data`。
+3. 升级便携版时把新包覆盖解压到同一目录，`data/` 不会被覆盖；不要先删目录。
 
-便携客户端默认只监听本机回环地址，不需要登录。包内 `README.txt` 说明目录、升级和离线范围。
-
-### 2.1.1 Tauri 桌面版
-
-桌面版有 NSIS 安装包和便携 ZIP 两种；便携版解压后双击 `CellSpatio.exe`，数据保存在同目录下的
-`data/`。安装版默认数据在 `%LOCALAPPDATA%\cellspatio\data`。两版的 WebView 数据都在数据目录的
-`webview/`；知识库访问令牌保存在 Windows 凭据管理器，不随便携目录复制。启动后会自动回到上次打开的
-会话；要换项目或改设置时，点左上角应用名回到首页。
+桌面版默认只监听本机回环地址，不需要登录。两版的 WebView 数据都在数据目录的 `webview/`；
+知识库访问令牌保存在 Windows 凭据管理器，不随便携目录复制。启动后会自动回到上次打开的
+会话；要换项目或改设置时，点左上角应用名回到首页。便携包内 `README.txt` 说明目录、升级和离线范围。
 
 ### 2.2 从源码运行
 
@@ -96,8 +89,8 @@ cp .env.example .env          # Windows 用 copy .env.example .env
 ```
 
 **R 包**：受控单细胞链路要求 R 4.6.1、Seurat 5.6.0、SeuratObject 5.4.0、
-Matrix 1.7.5、irlba 2.4.1；其他版本会被拒绝执行。源码环境需要自行锁定这些版本，
-最省事的方式是使用内置运行时包。通用安装示例：
+Matrix 1.7.5、irlba 2.4.1；其他版本会被拒绝执行。Windows 桌面版已内置运行时，
+源码环境需要自行锁定这些版本。通用安装示例：
 
 ```r
 install.packages(c("Seurat", "uwot", "remotes"), repos = "https://cloud.r-project.org")
@@ -134,7 +127,7 @@ python -m src.main
 
 ## 3. 配置
 
-配置文件是项目根目录的 `.env`（便携客户端可用包内环境变量或同一份配置）。
+配置文件是项目根目录的 `.env`（Windows 桌面版可用程序目录的 `.env` 或环境变量）。
 
 ### 3.1 LLM 供应商（分析/问答需要）
 
@@ -208,7 +201,7 @@ NCBI 配置用于提高 GEO/PubMed 检索与下载配额。KEGG/UniProt 条目�
 # 生成的 R 脚本需要人工确认后才执行（默认开启）
 SCRIPT_REQUIRE_CONFIRM=1
 
-# 便携客户端默认关闭 KG 记忆；置 1 使用文件型 LightRAG（不需要 PostgreSQL）
+# Windows 桌面版默认关闭 KG 记忆；置 1 使用文件型 LightRAG（不需要 PostgreSQL）
 # CELLSPATIO_LOCAL_KG=1
 
 # 问答上下文不足时自动补库（默认关闭；置 1 开启）
@@ -503,7 +496,8 @@ python -m src.knowledge.build_methods_kb      # 重建方法学知识库
 ### 8.2 数据目录
 
 - 源码运行：项目根目录下的 `data/`、`knowledge_base/`、`.wrroc/`、`snapshots/`；
-- 便携客户端：便携目录下的 `data/`，可用 `CELLSPATIO_HOME` 覆盖；
+- Windows 便携版：程序目录下的 `data/`，可用 `CELLSPATIO_HOME` 覆盖；
+- Windows 安装版：`%LOCALAPPDATA%\cellspatio\data`；
 - 项目分析产物：`data/projects/<project_id>/analysis/...`；
 - 未归类会话：`data/analysis/...`。
 
@@ -586,7 +580,7 @@ python -m src.cli.evidence export marker <session_id> <run_id>
 - 知识问答依赖 Ollama 与 LLM 供应商；公共证据检索目前不会自动注入知识问答。
 - 页面不提供任意文件下载；分析产物需在本地目录获取。
 - 运行记录/快照是否生成取决于执行路径，不能替代完整审计。
-- Windows 便携客户端是当前主要分发方式；源码方式支持 Windows/macOS/Linux。
+- Windows 桌面版是当前主要分发方式；源码方式支持 Windows/macOS/Linux。
 
 ## 11. 文档维护
 

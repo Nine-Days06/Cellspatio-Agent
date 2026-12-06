@@ -32,22 +32,24 @@ $env:RUSTUP_HOME='D:\Rust\rustup'
 开发模式按 `desktop/tauri.conf.json` 的 `devUrl` 加载 `web` 的 Vite 页面；
 生产构建先执行 `npm --prefix web run build`，再加载 `web/dist`。
 
-Windows 安装包和 Tauri 便携 ZIP 都复用 `dist/client/cellspatio`：
+Windows 安装包和 Tauri 便携 ZIP 都复用 `dist/desktop/staging`：
 
 ```powershell
 .\desktop\package.ps1
 ```
 
-脚本每次都会先跑 `npm --prefix web run build`，再把仓库源码镜像进
-`dist/client/cellspatio/app`，并按 `requirements.txt` 用 `uv` 同步便携运行时；
-`-SkipPortable` 只跳过 `client/build.ps1`，不再复用旧 `app/`。
+脚本每次都会先跑 `npm --prefix web run build`；缺少暂存目录时调用
+`desktop/build-staging.ps1` 生成 `dist/desktop/staging/{app,runtime}`，再把仓库源码
+镜像进 `staging/app`，并按 `requirements.txt` 用 `uv` 同步内置运行时。
+`-SkipPortable` 只跳过便携 ZIP，仍会构建安装包。
 
-`bundle.resources` 把便携目录的 `app/` 与 `runtime/` 映射到安装包
+`bundle.resources` 把暂存目录的 `app/` 与 `runtime/` 映射到安装包
 `resources/app` 与 `resources/runtime`；NSIS 默认按当前用户安装，不需要管理员权限。
-生成的安装包在 `D:\Rust\target\cellspatio\release\bundle\nsis\`。
+生成的安装包会复制到 `dist\desktop\`，原始产物在
+`D:\Rust\target\cellspatio\release\bundle\nsis\`。
 便携 ZIP 在 `dist\desktop\CellSpatio-portable.zip`，解压后的目录带 `portable.flag`；
 便携模式把数据、偏好和 WebView 数据都放在 exe 旁的 `data/`。
-当前构建产物为 `CellSpatio_0.1.0_x64-setup.exe`（约 254 MB），干净机安装验收仍待 08。
+当前构建产物为 `CellSpatio_0.1.0_x64-setup.exe`（约 245 MiB），干净机安装验收仍待 08。
 安装包内 Python 为 3.13.18；运行时要求为 Python 3.13、R 4.6.1、Seurat 5.6.0。
 
 ## 诊断与 Windows 集成
