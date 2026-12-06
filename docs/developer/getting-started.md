@@ -2,14 +2,14 @@
 
 [← 返回开发文档目录](README.md)
 
-本页覆盖从源码启动、配置和调试。便携客户端的使用见 `README.md` 与
+本页覆盖从源码启动、配置和调试。Windows 桌面版的使用见 `README.md` 与
 [使用指南](../user/usage_guide.md)。
 
 ## 环境要求
 
 | 组件 | 要求 | 说明 |
 |---|---|---|
-| Python | `>=3.10` | CI 使用 3.12，便携客户端内置 3.13 |
+| Python | `>=3.10` | CI 使用 3.12，Windows 桌面版内置 3.13 |
 | Node | 24 | 与 CI 一致；前端构建用 |
 | R | 4.6.1 | 受控单细胞固定版本，见下 |
 | PostgreSQL | 仓库内嵌二进制 | 端口 5433，不用 Docker |
@@ -26,7 +26,7 @@
 | irlba | 2.4.1 |
 
 另外需要 `presto` 与 `uwot`。`Rscript` 在 `PATH` 中，或在 `.env` 设置 `R_HOME`。
-构建 Windows 内置运行时包时，用 `client/build.ps1 -RRuntime <R目录>` 指定 R。
+准备 Windows 桌面版暂存目录时，用 `desktop/build-staging.ps1 -RRuntime <R目录>` 指定 R。
 
 ## 初始化
 
@@ -75,7 +75,7 @@ npm run build
 | `KNOWLEDGE_RERANK_MODEL` / `KNOWLEDGE_RERANK_TIMEOUT` / `KNOWLEDGE_RERANK_BATCH_SIZE` / `KNOWLEDGE_RERANK_MAX_CANDIDATES` | 重排模型、总超时秒数、批大小、最大候选数 | 空 / `5` / `16` / `120` |
 | `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DATABASE` | PG 连接 | `127.0.0.1` / `5433` / `rag` |
 | `OLLAMA_URL` / `EMBEDDING_MODEL` | Ollama 地址与 embedding 模型 | `http://localhost:11434` / `bge-m3` |
-| `CELLSPATIO_LOCAL` | 便携客户端本地模式 | 关闭 |
+| `CELLSPATIO_LOCAL` | Windows 桌面版本地模式 | 关闭 |
 | `CELLSPATIO_LOCAL_KG` | 文件型 LightRAG | 关闭 |
 | `KB_AUTO_INGEST` | 自动补库 | 关闭 |
 | `CELLSPATIO_PUBLIC_HOST` / `CELLSPATIO_PUBLIC_PORT` | 公共证据服务 | `127.0.0.1` / `8700` |
@@ -114,8 +114,9 @@ PostgreSQL：
 - 纯前端逻辑用 `npm run test`（vitest，jsdom）覆盖。`package.json` 保留了
   `test:e2e` 脚本，但当前工作树没有 Playwright 配置与用例，联调仍以构建后挂载为准。
 
-## 便携客户端
+## Windows 桌面版
 
-`client/launch.ps1` 设置 `CELLSPATIO_LOCAL=1`、固定 loopback，并把数据目录切到 `data/`
-或 `CELLSPATIO_HOME`。发行包构建仅按用户明确要求运行，不要在普通开发流程中重建
-`dist/client/`。
+Tauri 应用由 `desktop/` 启动，运行时随包内置。`desktop/build-staging.ps1` 生成
+`dist/desktop/staging/{app,runtime}`，`desktop/package.ps1` 基于它构建 NSIS 安装包
+和便携 ZIP；具体命令见 `CONTRIBUTING.md`。发行包构建仅按用户明确要求运行，
+不要在普通开发流程中重建 `dist/desktop/`。

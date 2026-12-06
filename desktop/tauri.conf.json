@@ -29,8 +29,8 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
     "resources": {
-      "../dist/client/cellspatio/app/": "app/",
-      "../dist/client/cellspatio/runtime/": "runtime/"
+      "../dist/desktop/staging/app/": "app/",
+      "../dist/desktop/staging/runtime/": "runtime/"
     },
     "windows": {
       "webviewInstallMode": {

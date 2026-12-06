@@ -21,23 +21,21 @@
   三个管理账户各自使用永久工作区，登录后可跨浏览器恢复会话。桌面版是单用户本地应用，
   不需要登录、工作区或配额。
 
-## 快速开始（Windows 便携客户端）
+## 快速开始（Windows 桌面版）
 
-便携客户端有两种包：
+Windows 分发只有两种 Tauri 产物：
 
 | 包 | 适合谁 | 首次启动 |
 |---|---|---|
-| **在线安装包** | 已有 Python/R 环境 | 解压后运行 `bootstrap.ps1`，再运行 `launch.cmd` |
-| **内置运行时包** | 不想安装 Python/R | 解压后直接运行 `launch.cmd` |
 | **Tauri 便携 ZIP** | 想要独立窗口、数据留在包内 | 解压后双击 `CellSpatio.exe` |
 | **Tauri 安装包** | 想要开始菜单与卸载 | 运行 `CellSpatio_0.1.0_x64-setup.exe` |
 
-1. 解压到用户可写目录，不要放在 `Program Files`。
-2. 在线安装包先运行 `bootstrap.ps1`；内置运行时包跳过这一步。
-3. 双击 `launch.cmd`，浏览器打开 `http://127.0.0.1:8600`。
-4. 数据、记录和知识库保存在便携目录的 `data/`。升级时覆盖解压，不要先删目录。
+1. 安装包按向导安装；便携 ZIP 解压到用户可写目录，不要放在 `Program Files`。
+2. 双击 `CellSpatio.exe` 或从开始菜单启动。
+3. 便携版的数据、记录和知识库保存在程序目录的 `data/`，安装版在
+   `%LOCALAPPDATA%\cellspatio\data`；升级时覆盖解压，不要先删目录。
 
-详细目录、升级和离线范围见包内 `README.txt`。
+详细目录、升级和离线范围见便携包内 `README.txt`。
 
 ## 从源码运行
 
@@ -77,7 +75,8 @@ python -m src.api
 5. 结果、证据和运行记录保存在本地 `data/` 与项目目录中。
 
 差异表达与空间分析的待确认脚本会保存准备记录；刷新或重启后，能核验会话、脚本与参数
-绑定的卡片可继续确认。旧卡或绑定不匹配的卡片会过期；待确认阶段不生成完成快照。
+绑定的卡片可继续确认。旧卡或绑定不匹配的卡片会过期；待确认阶段和完成运行都不再自动
+创建 Git worktree/分支，Git 模式在 replay 时按记录的 commit 物化目录。
 确认请求会再次核验绑定，并把实际执行、结果、空间图和最终修复脚本胶囊登记回原运行；
 已知执行失败保留尝试历史，用户可明确重试；取消会核验并记录原身份。已经成功执行或
 执行结果未知的运行不能通过重复确认再次执行。无身份旧卡仅在当前确认请求中沿兼容路径
@@ -86,6 +85,10 @@ python -m src.api
 `python -m src.cli.records export session|project <id> --out record.zip` 导出记录与产物清单。
 清单以已登记的运行身份关联结果、空间图和脚本胶囊；项目目录补录文件标明发现来源。
 `--hash` 计算现存文件 SHA256，`--redact` 显式脱敏路径，默认保留路径且不复制原产物。
+运行记录会写入 `meta.provenance`（构建或 commit、脚本和输入输出哈希、环境指纹）；
+需要复现时先用 `python -m src.cli.replay <run_id>` 组装，显式加 `--execute` 才重跑，
+`python -m src.cli.snapshot audit|prune` 盘点或清理 Git 快照与打包 `replays/`。详见
+[使用指南](docs/user/usage_guide.md) 的“溯源与复现”一节。
 
 ## 当前边界
 
@@ -93,9 +96,11 @@ python -m src.api
 - 复核证据卡会重验本地来源、产物和人工记录；失效记录保留为历史，需检查证据并重新明确复核。
 - 受控单细胞不支持 H5/H5AD、Seurat 对象或 FASTQ；输入必须是 10x MTX 目录或 counts CSV。
 - 单次 R 执行上限 300 秒；超时或失败不会自动重跑。
+- Git 模式复现只恢复已提交 commit，未提交改动和未跟踪文件不会进入复现；打包模式默认
+  只组装配方，`--execute` 才重跑。
 - 默认仍是单进程本地原型；启用公网访客模式后，工作区隔离、临时回收与登录限速会生效，
   但不提供注册、找回密码或高可用调度。公网部署见 [InstaBox 部署](docs/deploy/instabox.md)。
-- Windows 便携客户端是当前主要分发方式；源码方式支持 Windows/macOS/Linux。
+- Windows 桌面版是当前主要分发方式；源码方式支持 Windows/macOS/Linux。
 
 ## 文档
 
