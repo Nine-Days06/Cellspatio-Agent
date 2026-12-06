@@ -77,6 +77,43 @@ npm run build
 
 CI 不替代本地 R 集成测试；修改 R/Seurat 链路必须在本地跑对应集成用例。
 
+## 方法讨论验收用例
+
+离线脚本层（不访问真实模型或知识库）：
+
+```powershell
+python -m evals.run_knowledge_tool_eval --scripted --cases evals/method_discussion_cases.jsonl --out .scratch/eval/method-discussion-report.json
+```
+
+用例在 `evals/method_discussion_cases.jsonl`，统一带 `discussion: true`，由
+`AgentRuntime.execute(discussion=True)` 只开放 `search_knowledge`。它们覆盖同一比较目标
+（同一细胞类型跨条件差异表达）的明确、未知与不可辨识设计，以及同一文献分歧问题的完整、
+部分、无相关证据三种变体。三种证据可用性由脚本检索桩返回不同数量的证据（完整 3 条
+`E1`–`E3`、部分 2 条、无 0 条），最终引用必须落在实际返回的 `[E#]` 上。
+
+脚本层能确认只读选路、允许的检索被派发、`run_analysis` 被拦截且调用记录不含它、引用标签
+与返回证据一致、报告字段不变。脚本层不能确认科学结论质量。文献争议组的模拟证据标题带
+“模拟证据”前缀，与公开来源区分；设计变体复用通用脚本证据，不带该前缀。
+
+### 真实模型与知识库人工复核
+
+脚本通过不等于科研结论通过。维护者按下列步骤复核，并在验收记录里写明实际状态：
+
+1. 启动真实模型与知识库后端，按 Web/API 正常入口发起相同问题，确认请求走只读方法讨论，
+   仅 `search_knowledge` 可执行。
+2. 记录模型名与版本、检索后端/workspace、实际回答原文。
+3. 对每个关键判断写出支撑来源（标题与 DOI），核对引用是否支撑该判断。
+4. 核对样本单位与每组独立样本数、设计限制（技术重复、批次与分组混杂）、缺证据时的表述
+   是否如实。
+5. 文献争议组的三条用例 `method-discussion-evidence-complete/partial/none` 是同一个小问题；
+   按本次真实检索实际返回的证据判断覆盖到完整、部分还是无相关证据，覆盖不到就记录为待复核，
+   不要为凑齐覆盖而新增后端或写自动裁决。
+6. 文献分歧对照公开原文：原研究 <https://pubmed.ncbi.nlm.nih.gov/33531494/>
+   （`10.1038/s41467-021-21038-1`）、重评 <https://www.nature.com/articles/s41467-022-35519-4>、
+   作者回应 <https://pmc.ncbi.nlm.nih.gov/articles/PMC9780219/>；核对时关注样本聚合与混合模型
+   在样本层次的处理、比较设置、I 类错误率与功效比较条件、以及保守性的定义。
+7. 只有人工核对完成才把用例标记为通过；未复核不得宣称已通过。
+
 ## 写测试时
 
 - 新行为优先补最小单测；跨层字段同时补契约测试。
