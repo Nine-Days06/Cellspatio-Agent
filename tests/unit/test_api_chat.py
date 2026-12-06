@@ -415,6 +415,31 @@ def test_research_context_injected_once_without_persisting(client):
     assert runtime.calls[1]["research_context"] is None
 
 
+def test_research_context_injected_with_discussion(client):
+    project_id, sid = _project_session(client)
+    runtime = FakeRuntime(
+        default={"status": "success", "type": "general_response", "message": "回答"}
+    )
+    client.app.state.agent.agent_runtime = runtime
+    selection = {"project_id": project_id, "version": 1, "fields": ["species"]}
+
+    response, events = _stream_body(
+        client,
+        {
+            "session_id": sid,
+            "prompt": "解释数据",
+            "research_context": selection,
+            "discussion": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert events[-1]["type"] == "done"
+    assert runtime.calls[0]["discussion"] is True
+    assert "物种：人" in runtime.calls[0]["research_context"]
+    assert "肝" not in runtime.calls[0]["research_context"]
+
+
 def test_research_context_version_or_project_mismatch_rejects_turn(client):
     project_id, sid = _project_session(client)
     runtime = FakeRuntime()

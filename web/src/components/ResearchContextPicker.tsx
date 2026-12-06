@@ -8,10 +8,16 @@ interface Props {
   projectId: string | null
   sessionId: string | null
   onPreview?: (preview: ResearchContextPreview | null) => void
+  onSelectionChange?: (hasSelection: boolean) => void
 }
 
 /** 输入区的研究背景选择与预览；关闭或切换会话即清空，不跟到下一轮。 */
-export function ResearchContextPicker({ projectId, sessionId, onPreview }: Props) {
+export function ResearchContextPicker({
+  projectId,
+  sessionId,
+  onPreview,
+  onSelectionChange,
+}: Props) {
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<ResearchField[]>([])
   const [preview, setPreview] = useState<ResearchContextPreview | null>(null)
@@ -33,7 +39,7 @@ export function ResearchContextPicker({ projectId, sessionId, onPreview }: Props
   }
 
   // 切换项目或会话：身份变了就不保留旧选择与旧预览。
-  useEffect(reset, [projectId, sessionId, onPreview])
+  useEffect(reset, [projectId, sessionId, onPreview, onSelectionChange])
   // 卸载（含发送后 key 重挂载）同样让在途请求失效，避免回填已清空的选择。
   useEffect(() => () => void (previewRequest.current += 1), [])
 
@@ -59,6 +65,17 @@ export function ResearchContextPicker({ projectId, sessionId, onPreview }: Props
       )
     }
   }, [backgroundQuery.error])
+
+  useEffect(() => {
+    onSelectionChange?.(selected.length > 0)
+  }, [selected, onSelectionChange])
+
+  useEffect(() => {
+    if (!background) return
+    setSelected((previous) => previous.filter((key) => background[key]))
+    setPreview(null)
+    onPreview?.(null)
+  }, [background?.version, onPreview])
 
   if (!sessionId) return null
 

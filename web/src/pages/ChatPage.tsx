@@ -100,6 +100,7 @@ export function ChatPage() {
   const lastSentDiscussionRef = useRef(false)
   /** 已预览的研究背景；发送一次后清空，下一轮必须重新选择。 */
   const [researchPreview, setResearchPreview] = useState<ResearchContextPreview | null>(null)
+  const [researchHasSelection, setResearchHasSelection] = useState(false)
   const [researchPickerKey, setResearchPickerKey] = useState(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
@@ -441,6 +442,10 @@ export function ChatPage() {
   async function handleSend(): Promise<void> {
     const prompt = input.trim()
     if (!prompt || busy) return
+    if (researchHasSelection && !researchPreview) {
+      useChatStore.getState().setNotice({ kind: 'info', text: '请先预览本轮研究背景' })
+      return
+    }
     if (!sessionId) {
       // 建会话是异步的：期间 busy 仍为 false，必须自己挡住重复回车/双击，
       // 否则会建出两个会话，其中一条提问被静默丢弃。
@@ -468,6 +473,7 @@ export function ChatPage() {
         }
       : undefined
     setResearchPreview(null)
+    setResearchHasSelection(false)
     setResearchPickerKey((key) => key + 1)
     lastSentDiscussionRef.current = discussionMode
     void send(prompt, selection, undefined, discussionMode)
@@ -934,7 +940,11 @@ export function ChatPage() {
             projectId={currentProject?.id ?? null}
             sessionId={sessionId}
             onPreview={setResearchPreview}
+            onSelectionChange={setResearchHasSelection}
           />
+          {researchHasSelection && !researchPreview && (
+            <p className="mb-1.5 text-xs text-destructive">已选研究背景，请先点“预览本轮引用”再发送。</p>
+          )}
           <div className="flex items-end gap-2">
             <textarea
               ref={inputRef}
@@ -968,7 +978,7 @@ export function ChatPage() {
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={!input.trim()}
+                disabled={!input.trim() || (researchHasSelection && !researchPreview)}
                 className="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 <ArrowUp className="mr-1 inline size-4" aria-hidden="true" />
