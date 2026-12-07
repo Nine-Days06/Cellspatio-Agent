@@ -14,6 +14,7 @@ import zipfile
 import zlib
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from xml.etree import ElementTree
 
 from src.config import data_root
@@ -36,8 +37,16 @@ CURSOR_VERSION = 1
 LOCAL_CORPUS = "local"
 LOCAL_COVERAGE = "仅基于本地资料，不代表已找全或可作全面综述。"
 EMPTY_LIBRARY = "本地资料库为空，请先在知识面板导入资料。"
+MARKDOWN_SUFFIXES = {".md", ".markdown"}
+_HEADER_FIELD_RE = re.compile(r"^(DOI|PMID|PMCID|URL)\s*[:：]\s*(.*)$", re.IGNORECASE)
+_DOI_VALUE_RE = re.compile(r"^10\.[0-9]{4,9}/\S+$")
+_PMID_VALUE_RE = re.compile(r"^[0-9]+$")
 _PATH_PATTERN = re.compile(
     r'(?:[A-Za-z]:[\\/]|\\\\|(?<![\w/])/(?:home|data|tmp|Users|root)/)[^\s"\'，。；;]+'
+)
+_LOCAL_PATH_HINT_RE = re.compile(
+    r"(?:(?i:(?<![A-Za-z0-9_])file:/)|(?<![A-Za-z0-9_])[A-Za-z]:[\\/]|\\\\[^\\\s]|"
+    r"(?:^|[^\w/:])(?://[^/\s]+|/[^\s/]+)|(?<=[\u4e00-\u9fff]:)/[^\s/]+)"
 )
 _PRIVATE_KEYS = {
     "barcode",
@@ -430,7 +439,8 @@ class LocalKnowledgeLibrary:
             )
             selected = _select_chunks(documents, max_docs=None, per_doc=3, max_chunks=limit)
             content_chars = 0
-        evidence, sources = _build_records(selected, content_chars=content_chars)
+        headers = self._document_headers([str(row["doc_id"]) for row, _ in selected])
+        evidence, sources = _build_records(selected, content_chars=content_chars, headers=headers)
         return qa.EvidenceRetrieval(
             evidence=evidence,
             sources=sources,
@@ -451,12 +461,12 @@ class LocalKnowledgeLibrary:
         selected = []
         for document in page_docs:
             selected.append(document[0])
-        evidence: list[dict[str, Any]] = []
-        sources: list[dict[str, Any]] = []
-        if not request.sources_only:
-            evidence, sources = _build_records(selected, content_chars=qa.EXHAUSTIVE_EVIDENCE_CHARS)
-        else:
-            _, sources = _build_records(selected, content_chars=qa.EXHAUSTIVE_EVIDENCE_CHARS)
+        headers = self._document_headers([str(row["doc_id"]) for row, _ in selected])
+        evidence, sources = _build_records(
+            selected, content_chars=qa.EXHAUSTIVE_EVIDENCE_CHARS, headers=headers
+        )
+        if request.sources_only:
+            evidence = []
         has_more = offset + len(page_docs) < len(documents)
         next_cursor = _encode_cursor(request.query, offset + len(page_docs)) if has_more else ""
         note = qa.EXHAUSTIVE_LAST_PAGE_NOTE if not has_more else qa.EXHAUSTIVE_COVERAGE_NOTE
@@ -487,7 +497,8 @@ class LocalKnowledgeLibrary:
                 (doc_id,),
             ).fetchall()
         selected = [({**doc, **dict(row)}, doc) for row in rows]
-        evidence, sources = _build_records(selected, content_chars=0)
+        headers = self._document_headers([doc_id])
+        evidence, sources = _build_records(selected, content_chars=0, headers=headers)
         return qa.EvidenceRetrieval(
             evidence=evidence,
             sources=sources,
@@ -539,6 +550,28 @@ class LocalKnowledgeLibrary:
     def _empty_message(self) -> str:
         """区分空库与无命中。"""
         return EMPTY_LIBRARY if self.stats()["documents"] == 0 else "本地资料库没有找到相关内容。"
+
+    def _document_headers(self, doc_ids: list[str]) -> dict[str, dict[str, str]]:
+        """只读取已选 Markdown 文档首片的书目头，旧库无需重新导入。"""
+        unique = list(dict.fromkeys(doc_ids))
+        if not unique:
+            return {}
+        placeholders = ",".join("?" for _ in unique)
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT c.doc_id, c.content, d.origin FROM chunks c "
+                "JOIN documents d ON d.doc_id = c.doc_id "
+                f"WHERE c.ordinal = 0 AND c.doc_id IN ({placeholders})",
+                unique,
+            ).fetchall()
+        headers: dict[str, dict[str, str]] = {}
+        for row in rows:
+            if Path(str(row["origin"] or "")).suffix.lower() not in MARKDOWN_SUFFIXES:
+                continue
+            parsed = parse_markdown_header(str(row["content"]))
+            if parsed is not None:
+                headers[str(row["doc_id"])] = parsed
+        return headers
 
     def _extract_text(self, path: Path) -> str:
         """按扩展名提取 PDF/DOCX 或文本编码。"""
@@ -650,15 +683,72 @@ def _select_chunks(
     return selected
 
 
+def parse_markdown_header(content: str) -> dict[str, str] | None:
+    """解析导入 Markdown 首片的 `# 题名` 与紧随其后的书目行。"""
+    lines = content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    index = 0
+    while index < len(lines) and not lines[index].strip():
+        index += 1
+    if index >= len(lines):
+        return None
+    title_line = lines[index].rstrip()
+    if not title_line.startswith("# "):
+        return None
+    raw_title = title_line[2:].strip()
+    if not raw_title:
+        return None
+    title = "" if _LOCAL_PATH_HINT_RE.search(raw_title) else raw_title
+    fields: dict[str, str] = {}
+    index += 1
+    while index < len(lines):
+        raw_line = lines[index].rstrip()
+        line = raw_line.strip()
+        if not line:
+            break
+        # 四空格或 Tab 起头是 Markdown 代码块，不能当作书目声明。
+        if raw_line.startswith("\t") or len(raw_line) - len(raw_line.lstrip(" ")) >= 4:
+            break
+        match = _HEADER_FIELD_RE.match(line)
+        if match is None:
+            break
+        key = match.group(1).upper()
+        if key not in fields:
+            fields[key] = match.group(2).strip()
+        index += 1
+    doi = fields.get("DOI", "").strip()
+    if not _DOI_VALUE_RE.match(doi):
+        doi = ""
+    pmid = fields.get("PMID", "").strip()
+    if not _PMID_VALUE_RE.match(pmid):
+        pmid = ""
+    if not doi and not pmid:
+        return None
+    url = (
+        f"https://doi.org/{quote(doi, safe='/')}"
+        if doi
+        else f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+    )
+    return {"title": title, "doi": doi, "pmid": pmid, "url": url}
+
+
 def _build_records(
-    selected: list[tuple[sqlite3.Row, Any]], *, content_chars: int
+    selected: list[tuple[sqlite3.Row, Any]],
+    *,
+    content_chars: int,
+    headers: dict[str, dict[str, str]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """把片段转成对话证据包与去重来源。"""
+    headers = headers or {}
     evidence: list[dict[str, Any]] = []
     sources: dict[str, dict[str, Any]] = {}
     for row, _document in selected:
         doc_id = str(row["doc_id"])
         content = str(row["content"])
+        header = headers.get(doc_id) or {}
+        title = header.get("title") or str(row["title"])
+        doi = header.get("doi", "")
+        pmid = header.get("pmid", "")
+        url = header.get("url", "")
         evidence_id = f"E{row['seq']}"
         source_id = f"LOCAL {doc_id}"
         entry = {
@@ -669,10 +759,10 @@ def _build_records(
             "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
             "file_path": "",
             "source_id": source_id,
-            "title": str(row["title"]),
+            "title": title,
             "year": "",
             "kind": "document",
-            "url": "",
+            "url": url,
             "corpus": LOCAL_CORPUS,
             "locator": f"第 {int(row['ordinal']) + 1} 段",
             "truncated": content_chars > 0 and len(content) > content_chars,
@@ -682,14 +772,14 @@ def _build_records(
         if source is None:
             sources[source_id] = {
                 "source_id": source_id,
-                "pmid": "",
-                "doi": "",
-                "title": str(row["title"]),
+                "pmid": pmid,
+                "doi": doi,
+                "title": title,
                 "year": "",
                 "species": "",
                 "tissue": "",
                 "technology": "",
-                "url": "",
+                "url": url,
                 "evidence_ids": [evidence_id],
                 "corpus": LOCAL_CORPUS,
                 "source_kind": str(row["source_kind"]),

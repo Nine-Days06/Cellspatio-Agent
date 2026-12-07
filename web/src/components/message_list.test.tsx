@@ -197,6 +197,44 @@ describe('空内容兜底（约束 1）', () => {
   })
 })
 
+describe('所选簇历史引用', () => {
+  it('带 selected_cluster 的助手消息显示精确回链，且不当作空内容', () => {
+    render(
+      <MessageList
+        {...baseProps}
+        messages={[
+          msg({
+            content: '方法讨论回答',
+            results: {
+              selected_cluster: {
+                project_id: 'p1',
+                session_id: 's1',
+                run_id: 'r1',
+                cluster_attempt_id: 'a1',
+                marker_attempt_id: 'm1',
+                cluster_id: '0',
+                review_id: '0123456789abcdef0123456789abcdef',
+                version: 'a'.repeat(64),
+              },
+            },
+          }),
+        ]}
+      />,
+    )
+    expect(screen.getByText(/本轮引用了所选簇资料/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '回到原运行查看来源' })).toHaveAttribute(
+      'href',
+      '/runs?project=p1&session=s1&run=r1&cluster_attempt=a1&marker_attempt=m1&cluster_id=0',
+    )
+    expect(screen.queryByText(EMPTY_FALLBACK)).not.toBeInTheDocument()
+  })
+
+  it('普通助手消息不出现簇回链', () => {
+    render(<MessageList {...baseProps} messages={[msg({ content: '普通回答' })]} />)
+    expect(screen.queryByText(/本轮引用了所选簇资料/)).not.toBeInTheDocument()
+  })
+})
+
 describe('知识回答保存入口', () => {
   it('空库证据不足的非空提示不显示保存入口', () => {
     window.__TAURI__ = { core: { invoke: vi.fn() } }

@@ -87,6 +87,64 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _enum_value(value: Any) -> str | None:
+    """把步骤中的字符串枚举归一化为普通字符串。"""
+    raw = getattr(value, "value", value)
+    return raw if isinstance(raw, str) else None
+
+
+def successful_step_script(run: Any) -> str | None:
+    """动态运行整体成功时，返回最后一个成功分析步骤的实际脚本。"""
+    meta = getattr(run, "meta", None) or {}
+    dynamic = meta.get("dynamic_script") or {}
+    if dynamic.get("status") != "success":
+        return None
+    execution_result = meta.get("execution_result")
+    if isinstance(execution_result, dict):
+        overall_status = _enum_value(execution_result.get("status"))
+        if overall_status is not None and overall_status != "success":
+            return None
+    for step in reversed(getattr(run, "steps", None) or []):
+        output = getattr(step, "output", None)
+        if _enum_value(getattr(output, "status", None)) != "success":
+            continue
+        if _enum_value(getattr(step, "step_type", None)) != "analysis":
+            continue
+        if getattr(step, "tool", None) != "Rscript":
+            continue
+        params = getattr(step, "params", None) or {}
+        script = params.get("script")
+        if isinstance(script, str) and script:
+            return script
+    return None
+
+
+def script_for_run(
+    run: Any,
+    *,
+    include_registered_script: bool = False,
+) -> str | None:
+    """按成功步骤、准备稿、胶囊和调用方允许的登记脚本取复现脚本。"""
+    script = successful_step_script(run)
+    if script:
+        return script
+    dynamic = (getattr(run, "meta", None) or {}).get("dynamic_script") or {}
+    script = dynamic.get("script")
+    if isinstance(script, str) and script:
+        return script
+    for output in getattr(run, "outputs", None) or []:
+        path = Path(str(getattr(output, "path", "")))
+        if getattr(output, "name", None) == "capsule":
+            script_path = path / "script.R"
+        elif include_registered_script and path.name == "script.R":
+            script_path = path
+        else:
+            continue
+        if script_path.is_file():
+            return script_path.read_text(encoding="utf-8")
+    return None
+
+
 def _safe_files(root: Path) -> list[Path]:
     """列出目录内普通文件；跳过符号链接及其后代。"""
     files = []

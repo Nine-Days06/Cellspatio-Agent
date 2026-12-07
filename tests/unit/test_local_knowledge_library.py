@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -181,3 +182,246 @@ def test_library_persists_after_reopen(tmp_path: Path) -> None:
 
     assert reopened.list_documents()[0]["title"] == "paper.pdf"
     assert reopened.search(SearchRequest(query="persistent pdf")).evidence
+
+
+FORMAL_TITLE = "A Formal Paper Title."
+FORMAL_DOI = "10.1000/xyz#frag"
+FORMAL_PMID = "33531494"
+FORMAL_URL = "https://doi.org/10.1000/xyz%23frag"
+LATE_MARKER = "late_unique_marker"
+
+
+def _paper_markdown() -> bytes:
+    body = "filler paragraph about pseudobulk methods. " * 40
+    return (
+        f"# {FORMAL_TITLE}\n"
+        f"DOI: {FORMAL_DOI}\n"
+        f"PMID: {FORMAL_PMID}\n"
+        "PMCID: PMC7854630\n"
+        "URL: javascript:alert('not-an-identity')\n"
+        "\n## Abstract\n"
+        f"{body}\n{LATE_MARKER} appears only late in the body.\n"
+    ).encode()
+
+
+def test_markdown_header_identity_applies_to_late_chunk_hits(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    library.import_bytes(_paper_markdown(), "10.1038_s41467-021-21038-1.md")
+
+    result = library.search(SearchRequest(query=LATE_MARKER, scope="answer"))
+
+    assert result.evidence
+    assert result.evidence[0]["locator"] != "第 1 段"
+    assert result.evidence[0]["title"] == FORMAL_TITLE
+    assert result.evidence[0]["url"] == FORMAL_URL
+    source = result.sources[0]
+    assert source["source_id"].startswith("LOCAL ")
+    assert source["title"] == FORMAL_TITLE
+    assert source["doi"] == FORMAL_DOI
+    assert source["pmid"] == FORMAL_PMID
+    assert source["url"] == FORMAL_URL
+
+
+def test_markdown_header_identity_requires_leading_bibliographic_lines(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    library.import_bytes(b"# Notes\n\nBody mentions DOI: 10.1000/body.\n", "notes.md")
+    library.import_bytes(b"# Discussion\n\n## References\n1. DOI: 10.1000/ref\n", "refs.md")
+    library.import_bytes(b"DOI: 10.1000/no-title\n", "no-title.md")
+    library.import_bytes(b"# Plain text\nDOI: 10.1000/txt\n", "plain.txt")
+
+    notes = library.search(SearchRequest(query="mentions", scope="answer"))
+    refs = library.search(SearchRequest(query="References", scope="answer"))
+    no_title = library.search(SearchRequest(query="no-title", scope="answer"))
+    plain = library.search(SearchRequest(query="Plain", scope="answer"))
+
+    assert notes.evidence[0]["title"] == "notes.md"
+    assert refs.evidence[0]["title"] == "refs.md"
+    assert no_title.evidence[0]["title"] == "no-title.md"
+    assert plain.evidence[0]["title"] == "plain.txt"
+    assert all(source["doi"] == "" for source in notes.sources + refs.sources + no_title.sources)
+
+
+def test_markdown_header_identity_consistent_across_scopes_and_reopen(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    library.import_bytes(_paper_markdown(), "imported-name.md")
+
+    source_id = ""
+    for scope in ("answer", "survey", "exhaustive"):
+        result = library.search(SearchRequest(query=LATE_MARKER, scope=scope))
+        assert result.sources[0]["title"] == FORMAL_TITLE
+        assert result.sources[0]["doi"] == FORMAL_DOI
+        assert result.sources[0]["url"] == FORMAL_URL
+        source_id = result.sources[0]["source_id"]
+
+    source_text = library.search(
+        SearchRequest(query=LATE_MARKER, scope="exhaustive", source_id=source_id)
+    )
+    assert source_text.sources[0]["title"] == FORMAL_TITLE
+
+    reopened = LocalKnowledgeLibrary(tmp_path / "local.db")
+    reopened_result = reopened.search(SearchRequest(query=LATE_MARKER, scope="answer"))
+    assert reopened_result.sources[0]["title"] == FORMAL_TITLE
+    assert reopened_result.sources[0]["doi"] == FORMAL_DOI
+
+
+def test_header_identity_reaches_actual_tool_payload(tmp_path: Path) -> None:
+    from src.control.agent_runtime import AgentRuntime
+    from src.knowledge.backend import envelope_from_retrieval
+
+    library = _library(tmp_path)
+    library.import_bytes(_paper_markdown(), "imported-name.md")
+    request = SearchRequest(query=LATE_MARKER, scope="answer")
+
+    result = envelope_from_retrieval(request, library.search(request))
+    payload = json.loads(AgentRuntime._tool_payload(result, 200_000))
+
+    assert payload["evidence"][0]["title"] == FORMAL_TITLE
+    source = payload["sources"][0]
+    assert source["title"] == FORMAL_TITLE
+    assert source["doi"] == FORMAL_DOI
+    assert source["pmid"] == FORMAL_PMID
+    assert source["url"] == FORMAL_URL
+
+
+def test_markdown_header_url_uses_only_validated_identifiers(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    library.import_bytes(
+        b"# PMID only\nPMID: 00123456\nURL: https://evil.example/x\n\nbody pmidonlytoken\n",
+        "pmid.md",
+    )
+    library.import_bytes(
+        b"# Bad DOI\nDOI: not-a-doi\nPMID: 7654321\n\nbody baddoitoken\n",
+        "bad-doi.md",
+    )
+
+    pmid_only = library.search(SearchRequest(query="pmidonlytoken", scope="answer"))
+    bad_doi = library.search(SearchRequest(query="baddoitoken", scope="answer"))
+
+    assert pmid_only.sources[0]["doi"] == ""
+    assert pmid_only.sources[0]["pmid"] == "00123456"
+    assert pmid_only.sources[0]["url"] == "https://pubmed.ncbi.nlm.nih.gov/00123456/"
+    assert bad_doi.sources[0]["doi"] == ""
+    assert bad_doi.sources[0]["pmid"] == "7654321"
+    assert bad_doi.sources[0]["url"] == "https://pubmed.ncbi.nlm.nih.gov/7654321/"
+
+
+def test_markdown_header_rejects_indented_code_block_fields(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    library.import_bytes(
+        b"# Notes\n\tDOI: 10.1000/tab\n\tPMID: 1234567\n\nbody tabcode\n",
+        "tab-code.md",
+    )
+    library.import_bytes(
+        b"# Notes\n    DOI: 10.1000/spaces\n    PMID: 7654321\n\nbody spacecode\n",
+        "space-code.md",
+    )
+    library.import_bytes(
+        b"# Paper\n   DOI: 10.1000/three\n\nbody threespace\n",
+        "three-space.md",
+    )
+
+    tab_code = library.search(SearchRequest(query="tabcode", scope="answer"))
+    space_code = library.search(SearchRequest(query="spacecode", scope="answer"))
+    three_space = library.search(SearchRequest(query="threespace", scope="answer"))
+
+    assert tab_code.evidence[0]["title"] == "tab-code.md"
+    assert tab_code.sources[0]["doi"] == ""
+    assert space_code.evidence[0]["title"] == "space-code.md"
+    assert space_code.sources[0]["doi"] == ""
+    assert three_space.evidence[0]["title"] == "Paper"
+    assert three_space.sources[0]["doi"] == "10.1000/three"
+
+
+@pytest.mark.parametrize(
+    "title_line",
+    [
+        r"# C:\Users\Jane Doe\paper",
+        r"# C:/Users/Jane Doe/paper",
+        r"# \\server\share\Jane Doe\paper",
+        r"# //server/share/Jane Doe/paper",
+        r"# /home/jane/paper",
+        r"# /mnt/data/paper",
+        r"# /var/lib/paper",
+        r"# Report <file:///mnt/example directory/result.json>",
+        r"# [Report](file:///mnt/example%20directory/result.json)",
+        r"# file:///var/lib/report.json",
+        r"# 结果C:\Users\Example\report",
+        r"# 路径:/mnt/demo/report",
+        r"# 附件 file:/tmp/demo",
+    ],
+)
+def test_markdown_header_title_falls_back_for_local_paths(tmp_path: Path, title_line: str) -> None:
+    library = _library(tmp_path)
+    library.import_bytes(
+        (title_line + "\nDOI: 10.1000/path-header\n\nbody pathheader\n").encode(),
+        "path-header.md",
+    )
+
+    result = library.search(SearchRequest(query="pathheader", scope="answer"))
+
+    assert result.evidence[0]["title"] == "path-header.md"
+    assert result.sources[0]["title"] == "path-header.md"
+    assert result.sources[0]["doi"] == "10.1000/path-header"
+    assert result.sources[0]["url"] == "https://doi.org/10.1000/path-header"
+
+
+def test_markdown_header_title_keeps_slash_words(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    library.import_bytes(
+        b"# Regulation of RNA/DNA hybrids\nDOI: 10.1000/slash-words\n\nbody slashwords\n",
+        "slash-words.md",
+    )
+    library.import_bytes(
+        b"# Data at https://example.org/a\nDOI: 10.1000/url-title\n\nbody urltitle\n",
+        "url-title.md",
+    )
+    library.import_bytes(
+        b"# A/B testing of RNA/DNA\nDOI: 10.1000/ab-title\n\nbody abtitle\n",
+        "ab-title.md",
+    )
+
+    result = library.search(SearchRequest(query="slashwords", scope="answer"))
+    url_title = library.search(SearchRequest(query="urltitle", scope="answer"))
+    ab_title = library.search(SearchRequest(query="abtitle", scope="answer"))
+
+    assert result.evidence[0]["title"] == "Regulation of RNA/DNA hybrids"
+    assert result.sources[0]["doi"] == "10.1000/slash-words"
+    assert url_title.evidence[0]["title"] == "Data at https://example.org/a"
+    assert url_title.sources[0]["doi"] == "10.1000/url-title"
+    assert ab_title.evidence[0]["title"] == "A/B testing of RNA/DNA"
+    assert ab_title.sources[0]["doi"] == "10.1000/ab-title"
+
+
+def test_markdown_header_rejects_non_ascii_digits(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    library.import_bytes(
+        "# NonASCII DOI\nDOI: 10.١٢٣٤/abc\n\nbody nonasciidoi\n".encode(),
+        "nonascii-doi.md",
+    )
+    library.import_bytes(
+        "# NonASCII PMID\nPMID: ١٢٣٤٥٦\n\nbody nonasciipmid\n".encode(),
+        "nonascii-pmid.md",
+    )
+
+    non_ascii_doi = library.search(SearchRequest(query="nonasciidoi", scope="answer"))
+    non_ascii_pmid = library.search(SearchRequest(query="nonasciipmid", scope="answer"))
+
+    assert non_ascii_doi.evidence[0]["title"] == "nonascii-doi.md"
+    assert non_ascii_doi.sources[0]["doi"] == ""
+    assert non_ascii_doi.sources[0]["url"] == ""
+    assert non_ascii_pmid.evidence[0]["title"] == "nonascii-pmid.md"
+    assert non_ascii_pmid.sources[0]["pmid"] == ""
+    assert non_ascii_pmid.sources[0]["url"] == ""
+
+
+def test_markdown_header_url_escapes_doi_suffix_punctuation(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    library.import_bytes(
+        b"# Punctuated DOI\nDOI: 10.1000/a(b)c;d\n\nbody doipunct\n",
+        "doi-punct.md",
+    )
+
+    result = library.search(SearchRequest(query="doipunct", scope="answer"))
+
+    assert result.sources[0]["doi"] == "10.1000/a(b)c;d"
+    assert result.sources[0]["url"] == "https://doi.org/10.1000/a%28b%29c%3Bd"

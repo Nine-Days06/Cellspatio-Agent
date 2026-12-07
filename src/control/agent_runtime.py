@@ -73,11 +73,18 @@ DISCUSSION_CITATION_RETRY_NOTE = (
     "正文只说明证据不足，并在末尾 claims JSON 围栏写 []，无需引用。"
     "描述召回或解释其无关不是对用户问题的回答。不要再次调用工具。"
 )
+COMPARISON_GOAL_CLARIFICATION_SIGNAL = "[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]"
+COMPARISON_GOAL_CLARIFICATION_QUESTION = (
+    "请先明确比较目标：你是想找细胞亚群的簇 marker，还是比较同一细胞类型在不同条件下的表达？"
+)
 DISCUSSION_SYSTEM_NOTE = (
     "\n\n## 本轮模式：只读方法讨论\n"
     "只进行方法讨论，不执行分析，也不生成或改写分析脚本。\n"
     "- 先判断用户要区分细胞亚群（找簇 marker），还是比较同一细胞类型在不同条件下的表达；"
     "二者不能混用。\n"
+    "- 如果比较目标尚未明确，不得猜测或直接给方法建议；只输出 "
+    f"`{COMPARISON_GOAL_CLARIFICATION_SIGNAL}`，不要包含其他文字，"
+    "运行器会显示应用拥有的固定追问。\n"
     "- 条件差异至少需要比较目标、独立实验单位及每组数目、配对或关键混杂、数据形态和"
     "样本/细胞类型标注。优先追问最影响判断的缺口；信息足够时直接给出建议。\n"
     "- 建议须说明适用条件、限制和下一步需要核对的事实；可给首选、条件备选或当前不适用，"
@@ -346,6 +353,9 @@ class AgentRuntime:
         context: dict[str, Any] | None = None,
         on_event: Callable[[dict], bool] | None = None,
         research_context: str | None = None,
+        cluster_context: str | None = None,
+        knowledge_backend: Any | None = None,
+        knowledge_unavailable: str | None = None,
         discussion: bool = False,
     ) -> dict[str, Any]:
         """执行一轮 tool-calling。
@@ -380,6 +390,7 @@ class AgentRuntime:
             context,
             hint=hint,
             research_context=research_context,
+            cluster_context=cluster_context,
             discussion=discussion,
         )
         schemas = build_tool_schemas()
@@ -440,6 +451,21 @@ class AgentRuntime:
 
                 if not tool_calls:
                     if discussion and not trace.searched:
+                        if getattr(
+                            message, "content", ""
+                        ) == COMPARISON_GOAL_CLARIFICATION_SIGNAL and finish_reason in (
+                            None,
+                            "stop",
+                        ):
+                            return self._emit_buffered(
+                                {
+                                    "status": "success",
+                                    "type": "general_response",
+                                    "message": COMPARISON_GOAL_CLARIFICATION_QUESTION,
+                                },
+                                on_event,
+                                buffering,
+                            )
                         # 讨论模式至少检索一次：模型跳过工具时由运行器补一次，
                         # 避免无来源的建议绕过引用校验。
                         tool_id = f"discussion-search-{len(trace.queries) + 1}"
@@ -454,7 +480,14 @@ class AgentRuntime:
                             self._tool_status_event("search_knowledge", "start")
                         ):
                             return dict(ABORTED_RESULT)
-                        result = self._dispatch(tool_call, user_input, context, discussion=True)
+                        result = self._dispatch(
+                            tool_call,
+                            user_input,
+                            context,
+                            discussion=True,
+                            knowledge_backend=knowledge_backend,
+                            knowledge_unavailable=knowledge_unavailable,
+                        )
                         if (
                             result.get("status") in TERMINAL_STATUSES
                             and result.get(CONTINUE_TOOL_LOOP_FLAG) is not True
@@ -573,7 +606,14 @@ class AgentRuntime:
 
                 if on_event is not None and not on_event(self._tool_status_event(name, "start")):
                     return dict(ABORTED_RESULT)
-                result = self._dispatch(tool_calls[0], user_input, context, discussion=discussion)
+                result = self._dispatch(
+                    tool_calls[0],
+                    user_input,
+                    context,
+                    discussion=discussion,
+                    knowledge_backend=knowledge_backend,
+                    knowledge_unavailable=knowledge_unavailable,
+                )
                 result, added_evidence = self._merge_evidence(
                     result, next_evidence_number, seen_chunks
                 )
@@ -1413,6 +1453,7 @@ class AgentRuntime:
         context: dict[str, Any],
         hint: dict[str, Any] | None = None,
         research_context: str | None = None,
+        cluster_context: str | None = None,
         discussion: bool = False,
     ) -> list[dict[str, Any]]:
         system = build_system_prompt()
@@ -1446,7 +1487,11 @@ class AgentRuntime:
         for msg in history:
             if msg.get("role") in ("user", "assistant") and msg.get("content"):
                 messages.append({"role": msg["role"], "content": msg["content"]})
-        content = f"{research_context}\n\n---\n\n{user_input}" if research_context else user_input
+        materials = [part for part in (research_context, cluster_context) if part]
+        if materials:
+            content = "\n\n".join(materials) + "\n\n---\n\n" + user_input
+        else:
+            content = user_input
         messages.append({"role": "user", "content": content})
         return messages
 
@@ -1474,6 +1519,9 @@ class AgentRuntime:
         user_input: str,
         context: dict[str, Any],
         discussion: bool = False,
+        *,
+        knowledge_backend: Any | None = None,
+        knowledge_unavailable: str | None = None,
     ) -> dict[str, Any]:
         name = tool_call.function.name
         try:
@@ -1487,7 +1535,7 @@ class AgentRuntime:
         if discussion and name == "search_knowledge":
             args["include_run_memory"] = False
             args["all_projects"] = False
-            if self._knowledge_backend_name() == "remote":
+            if self._knowledge_backend_name(knowledge_backend) == "remote":
                 args["query"] = public_discussion_query(args.get("query", user_input))
 
         wm = self.workflow_manager
@@ -1520,7 +1568,15 @@ class AgentRuntime:
                 "continue_tool_loop": True,
             }
         if name == "search_knowledge" and knowledge_tool_enabled():
-            state = self._knowledge_backend_state()
+            if knowledge_unavailable:
+                return {
+                    "status": "error",
+                    "type": "general_response",
+                    "outcome": KNOWLEDGE_DISABLED,
+                    "message": knowledge_unavailable,
+                    "continue_tool_loop": True,
+                }
+            state = self._knowledge_backend_state(knowledge_backend)
             if state != "enabled":
                 message = (
                     KNOWLEDGE_DISABLED_MESSAGE
@@ -1535,16 +1591,19 @@ class AgentRuntime:
                     ),
                     "message": message,
                 }
+            search_kwargs: dict[str, Any] = {
+                "scope": args.get("scope"),
+                "max_evidence": args.get("max_evidence"),
+                "cursor": args.get("cursor"),
+                "sources_only": bool(args.get("sources_only")),
+                "source_id": args.get("source_id"),
+                "include_run_memory": bool(args.get("include_run_memory")),
+                "all_projects": bool(args.get("all_projects")),
+            }
+            if knowledge_backend is not None:
+                search_kwargs["backend"] = knowledge_backend
             return wm.search_knowledge_for_agent(
-                args.get("query", user_input),
-                context,
-                scope=args.get("scope"),
-                max_evidence=args.get("max_evidence"),
-                cursor=args.get("cursor"),
-                sources_only=bool(args.get("sources_only")),
-                source_id=args.get("source_id"),
-                include_run_memory=bool(args.get("include_run_memory")),
-                all_projects=bool(args.get("all_projects")),
+                args.get("query", user_input), context, **search_kwargs
             )
         if name == "query_memory":
             return wm.query_memory_for_agent(args.get("query", user_input), context)
@@ -1554,8 +1613,10 @@ class AgentRuntime:
             "message": f"未知工具: {name}",
         }
 
-    def _knowledge_backend_name(self) -> str:
+    def _knowledge_backend_name(self, backend: Any | None = None) -> str:
         """返回当前知识后端名；测试替身或未配置时视为非远程。"""
+        if backend is not None:
+            return str(getattr(backend, "name", "") or "")
         settings = self._knowledge_settings()
         if settings is None:
             return ""
@@ -1579,20 +1640,32 @@ class AgentRuntime:
             logger.warning("knowledge settings read failed", exc_info=True)
             return None
 
-    def _knowledge_backend_state(self) -> Literal["disabled", "unconfigured", "enabled"]:
+    def _knowledge_backend_state(
+        self, backend: Any | None = None
+    ) -> Literal["disabled", "unconfigured", "enabled"]:
         """区分显式关闭、未装配与可用，避免把配置问题都说成检索故障。"""
-        backend = getattr(self.workflow_manager, "knowledge_backend", None)
+        override = backend is not None
+        if backend is None:
+            backend = getattr(self.workflow_manager, "knowledge_backend", None)
         if backend is None:
             return "unconfigured"
         if getattr(backend, "settings", None) is None:
             return "enabled"
-        name = self._knowledge_backend_name()
+        name = self._knowledge_backend_name(backend) if override else self._knowledge_backend_name()
         if name in {"off", "disabled"}:
             return "disabled"
         if not name:
             return "unconfigured"
         if name == "remote":
-            settings = self._knowledge_settings()
+            settings = (
+                getattr(backend, "settings", None) if override else self._knowledge_settings()
+            )
+            get_settings = getattr(settings, "get", None)
+            if callable(get_settings):
+                try:
+                    settings = get_settings()
+                except Exception:  # noqa: BLE001 - 设置视图异常时按未配置处理
+                    settings = None
             if not getattr(settings, "remote_url", "") or not getattr(settings, "remote_token", ""):
                 return "unconfigured"
         available = getattr(backend, "backends", None)

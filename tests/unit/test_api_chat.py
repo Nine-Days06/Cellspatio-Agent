@@ -13,10 +13,15 @@ from httpx import Response
 from src.api import session_locks
 from src.api.app import create_app
 from src.api.chat_service import session_lock
-from src.control.agent_runtime import ANSWER_INCOMPLETE_MESSAGE, AgentRuntime
+from src.control.agent_runtime import (
+    ANSWER_INCOMPLETE_MESSAGE,
+    COMPARISON_GOAL_CLARIFICATION_QUESTION,
+    COMPARISON_GOAL_CLARIFICATION_SIGNAL,
+    AgentRuntime,
+)
 from src.ui.session_store import SessionStore
 from tests.unit.fakes import FakeAgent, FakeRuntime
-from tests.unit.test_agent_runtime import FakeWM, _evidence_result
+from tests.unit.test_agent_runtime import FakeWM, _claims_block, _evidence_result
 from tests.unit.test_agent_runtime_streaming import (
     FakeStreamLLM,
     _text_chunk,
@@ -415,6 +420,77 @@ def test_discussion_length_persists_prompt_evidence_and_resume(
     assert replayed == events
 
 
+def test_discussion_comparison_clarification_persists_and_continues_after_answer(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """固定追问经真实 ASGI 落库、可回放，用户回答后同一会话恢复检索。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    signal = COMPARISON_GOAL_CLARIFICATION_SIGNAL
+    question = COMPARISON_GOAL_CLARIFICATION_QUESTION
+    answer = "条件比较可用分组检验 [E1]" + _claims_block("E1")
+    llm = FakeStreamLLM(
+        [
+            [
+                _text_chunk(signal[:12]),
+                _text_chunk(signal[12:], finish_reason="stop"),
+            ],
+            [_tool_chunk(0, "c1", "search_knowledge", '{"query": "条件比较"}')],
+            [_text_chunk(answer)],
+        ]
+    )
+    runtime = AgentRuntime(
+        llm_client=llm,
+        model="fake-model",
+        workflow_manager=FakeWM({"search_knowledge": _evidence_result()}),
+    )
+    client.app.state.agent.agent_runtime = runtime
+    sid = _new_session(client)
+
+    response, events = _stream_body(
+        client,
+        {"session_id": sid, "prompt": "这两组细胞怎么比较", "discussion": True},
+    )
+
+    assert response.status_code == 200
+    assert [event["type"] for event in events] == ["delta", "done"]
+    assert [event["text"] for event in events if event["type"] == "delta"] == [question]
+    done = events[-1]["message"]
+    assert done["content"] == question
+    assert "knowledge_evidence" not in (done.get("results") or {})
+    stored = SessionStore().get_messages(sid)
+    assert [(message["role"], message["content"]) for message in stored] == [
+        ("user", "这两组细胞怎么比较"),
+        ("assistant", question),
+    ]
+    assert "knowledge_evidence" not in (stored[-1].get("results") or {})
+    restored = client.get(f"/api/sessions/{sid}/messages?restore=1").json()
+    assert restored["messages"][-1]["content"] == question
+    _, replayed = _resume(client, response.headers["x-turn-id"])
+    assert replayed == events
+    assert runtime.workflow_manager.calls == []
+
+    second_prompt = "比较同一细胞类型在不同条件下的表达"
+    _, second_events = _stream_body(
+        client,
+        {"session_id": sid, "prompt": second_prompt, "discussion": True},
+    )
+
+    second_content = "".join(
+        event["text"]
+        for event in second_events
+        if event.get("type") == "delta" and event.get("source") != "reasoning"
+    )
+    assert second_content == "条件比较可用分组检验 [E1]"
+    assert second_events[-1]["message"]["results"]["knowledge_evidence"]["outcome"] == (
+        "supported_answer"
+    )
+    assert [call[0] for call in runtime.workflow_manager.calls] == ["search_knowledge"]
+    continued_messages = llm.calls[1]["messages"]
+    assert {"role": "assistant", "content": question} in continued_messages
+    assert continued_messages[-1] == {"role": "user", "content": second_prompt}
+
+
 def test_discussion_unsupported_claims_persist_without_answer_or_saveable_text(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -760,6 +836,9 @@ class _GatedRuntime:
         context=None,
         on_event=None,
         research_context=None,
+        cluster_context=None,
+        knowledge_backend=None,
+        knowledge_unavailable=None,
         discussion: bool = False,
     ):
         self.calls.append(
@@ -827,6 +906,34 @@ def test_client_disconnect_does_not_abort_turn(client):
     resumed, events = _resume(client, turn_id, after=1)
     assert resumed.status_code == 200
     assert events[-1]["message"]["content"] == "完整回答"
+
+
+def test_archive_blocked_while_turn_generating_and_allowed_after(client):
+    """普通回合生成期间会话锁仍占着：归档 409，worker 收尾后可归档；同提交快路不受影响。"""
+    started, release = threading.Event(), threading.Event()
+    client.app.state.agent.agent_runtime = _GatedRuntime(started, release)
+    sid = _new_session(client)
+    body = {"session_id": sid, "prompt": "问题", "submission_id": "sub-archive-gate"}
+
+    with client.stream("POST", "/api/chat", json=body) as response:
+        turn_id = response.headers["x-turn-id"]
+        next(line for line in response.iter_lines() if line.startswith("data: "))
+        assert started.wait(10)
+
+        # 同一提交身份的重复请求走锁前快路，原样回放同一回合。
+        with client.stream("POST", "/api/chat", json=body) as replay:
+            assert replay.status_code == 200
+            assert replay.headers["x-turn-id"] == turn_id
+
+        blocked = client.patch(f"/api/sessions/{sid}", json={"archived": True})
+        assert blocked.status_code == 409
+        assert "进行" in blocked.json()["detail"]
+        release.set()
+
+    _wait_for_messages(sid, 2)
+    allowed = client.patch(f"/api/sessions/{sid}", json={"archived": True})
+    assert allowed.status_code == 200
+    assert allowed.json()["session"]["archived_at"]
 
 
 def test_every_event_carries_monotonic_cursor_and_turn_header(client):

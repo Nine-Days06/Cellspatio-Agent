@@ -15,6 +15,7 @@ import type {
   ClusterCandidates,
   ClusterAnnotationList,
   ClusterAnnotationResponse,
+  ClusterPreview,
   MarkerState,
   MarkerPage,
   LocalInputResponse,
@@ -209,6 +210,20 @@ export function fetchClusterCandidates(
   const query = `marker_attempt_id=${encodeURIComponent(markerAttemptId)}&cluster_id=${encodeURIComponent(clusterId)}`
   return requestJson(
     `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/clusters/${encodeURIComponent(clusterAttemptId)}/candidates?${query}`,
+  )
+}
+
+export function previewSelectedCluster(
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  clusterAttemptId: string,
+  markerAttemptId: string,
+  clusterId: string,
+): Promise<ClusterPreview> {
+  const query = `marker_attempt_id=${encodeURIComponent(markerAttemptId)}&cluster_id=${encodeURIComponent(clusterId)}`
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(sessionId)}/${encodeURIComponent(runId)}/clusters/${encodeURIComponent(clusterAttemptId)}/summary?${query}`,
   )
 }
 

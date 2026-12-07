@@ -13,7 +13,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Assemble or reproduce a CellSpatio analysis run from its provenance"
     )
     parser.add_argument("run_id", help="Run ID whose snapshot should be restored")
-    parser.add_argument("--repo", default=None, help="Repository root (default: cwd)")
+    parser.add_argument("--repo", default=None, help="读取 .wrroc 的运行目录（默认 cwd）")
     parser.add_argument("--execute", action="store_true", help="Re-run the recorded script")
     parser.add_argument("--copy-inputs", action="store_true", help="Copy inputs into replay dir")
     parser.add_argument("--analysis-root", default=None, help="Analysis root for package replay")

@@ -198,6 +198,60 @@ def test_materialize_snapshot_from_commit(tmp_path):
     assert mgr.audit_entries()[0]["kind"] == "directory"
 
 
+def test_materialize_at_git_root_keeps_existing_snapshot(tmp_path):
+    """Git 根直接物化时保持既有普通快照快路，子目录归档核对不外扩。"""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@test.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / "result.csv").write_text("gene\nG1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True)
+    mgr = SnapshotManager(repo)
+    existing = mgr.snapshots_dir / "run-001"
+    existing.mkdir()
+    (existing / "legacy.txt").write_text("keep", encoding="utf-8")
+
+    assert mgr.materialize_snapshot("run-001", None) == existing
+    assert (existing / "legacy.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_materialize_retries_transient_windows_rename(monkeypatch, tmp_path):
+    """仅为目标缺失的 WinError 5 重试同目录原子重命名。"""
+    import os
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@test.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / "result.csv").write_text("gene\nG1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    real_rename = os.rename
+    calls = 0
+
+    def flaky_rename(source, target):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise PermissionError(13, "Access denied", str(source), 5, str(target))
+        return real_rename(source, target)
+
+    monkeypatch.setattr(os, "rename", flaky_rename)
+    snapshot = SnapshotManager(repo).materialize_snapshot("run-001", commit)
+
+    assert calls == 2
+    assert (snapshot / "result.csv").read_text(encoding="utf-8") == "gene\nG1\n"
+
+
 def test_delete_branch_only_snapshot(tmp_path):
     """只有 snapshot/* 分支、没有 worktree 的旧快照也能清理。"""
     import subprocess

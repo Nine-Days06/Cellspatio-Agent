@@ -16,14 +16,17 @@
 | `web/src/components/ComposerModelPicker.tsx` | 桌面输入框工具区：跨供应商模型菜单（只列已连接且未禁用）与按模型档位的推理强度，复用 `ContextMenu` |
 | `web/src/components/ResearchContextPicker.tsx` | 输入区研究背景选择：按项目读取五个可选字段，勾选后预览实际附加文本、接收方与版本；未归类会话说明需先移动到项目；关闭、切换项目/会话或发送后清空；勾选未预览时拦截发送 |
 | `web/src/lib/researchContext.ts` | 研究背景五个字段的名称与顺序唯一前端清单，侧栏设置与输入区选择共用 |
+| `web/src/components/SelectedClusterPreview.tsx` | 单簇资料预览与已装入附件：显示实际发送摘要、运行/聚类尝试/marker 尝试/簇、provider/model/可读 `endpoint_label` 与本机检索范围；确认只装入同源会话，发送一次后移除 |
+| `web/src/lib/selectedCluster.ts` | 单簇绑定的类型判断、预览到发送选择转换、历史回链查询与检索范围文案 |
+| `web/src/lib/selectedClusterHandoff.ts` | 运行详情到 ChatPage 的会话级内存交接：摘要不写 URL/localStorage，目标会话只消费一次 |
 | `web/src/pages/LoginPage.tsx` | 管理账户登录；成功进入永久工作区 |
-| `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；输入区含只读方法讨论开关；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话；切换会话复位讨论模式 |
-| `web/src/pages/RunsPage.tsx` | 项目运行只读页：`?project=&session=&run=` 定位运行，`?compare=1&left=&right=` 进入并排核对；展示跨会话运行索引、阶段尝试、人工复核历史与经校验产物；不执行 R、不审批、不登记 |
+| `web/src/pages/ChatPage.tsx` | 工作台：项目栏 + 记录流 + 状态栏（标题栏/导航由 `AppShell` 提供）；输入区含只读方法讨论开关；可消费运行详情装入的同源单簇资料，强制方法讨论且仍需用户发问；项目栏可手动收起，`md+` 内联、窄屏抽屉；桌面优先恢复上次会话；切换会话复位讨论模式与待发附件 |
+| `web/src/pages/RunsPage.tsx` | 项目运行只读页：`?project=&session=&run=` 定位运行，`?compare=1&left=&right=` 进入并排核对；簇历史回链额外用 `cluster_attempt=&marker_attempt=&cluster_id=` 精确定位原尝试与簇，缺失时明确失效且不回退最新；展示跨会话运行索引、阶段尝试、人工复核历史与经校验产物；不执行 R、不审批、不登记 |
 | `web/src/components/RunComparison.tsx` | 并排核对两条运行：输入文件按 bytes+sha256 判定同源，仅在一致时并排参数/指标与静态诊断，执行与复核状态分两列；只读 |
 | `web/src/components/RunArtifactViewer.tsx` | 经校验产物按需打开：图片/文本预览、缺失禁用、错误提示不自动修复；运行页与对比页共用 |
 | `web/src/lib/stageLabels.ts` | 阶段状态中文文案与执行状态标签的唯一来源；阶段脊柱、运行页、对比页共用 |
 | `web/src/lib/runComparison.ts` | 对比纯逻辑：输入身份判定、按工具版本标注可比/不可比、缺失值不填零；`runComparison.test.ts` 覆盖 |
-| `web/src/components/ClusterExplorer.tsx` | 运行详情内的只读聚类探索：按已完成尝试渲染交互式 UMAP（点选/簇列表选中同一簇）、该簇 marker 候选与执行/复核两行事实；仅当前接受复核可生成候选并记录暂定选择/未知，保存绑定候选证据版本，历史记录与失效原因同屏；切换尝试清空选择并丢弃旧响应，失败时只提供已校验静态诊断图 |
+| `web/src/components/ClusterExplorer.tsx` | 运行详情内的只读聚类探索：按已完成尝试渲染交互式 UMAP（点选/簇列表选中同一簇）、该簇 marker 候选与执行/复核两行事实；仅当前接受复核可生成候选并记录暂定选择/未知；接受复核后可预览并引用到同源方法讨论；历史 `focus` 精确选择原聚类/marker 尝试，缺失时明确失效不回落最新；切换尝试清空选择与在途预览，失败时只提供已校验静态诊断图 |
 | `web/src/components/MarkerReview.tsx` | marker 复核与候选表；`MarkerTable` 支持 `clusterId` 只读过滤，绑定 run + 聚类尝试 + marker 尝试 |
 | `web/src/components/AppChrome.tsx` | 共享外壳：`AppShell`（标题栏 + 导航 + 内容槽 + 可选页脚）/ `AppTitleBar`（桌面含窗口按钮与拖拽区）/ `AppRail`（窄屏底部横栏、`md+` 左侧竖栏）/ `StatusBar` / `AppFooter`；工作台栏的项目按钮切换项目栏显隐 |
 | `web/src/lib/routeState.ts` | 会话级路由状态：内存版滚动位置与局部 UI 状态（`useRouteState`/`useRememberScroll`），整页刷新即清空 |

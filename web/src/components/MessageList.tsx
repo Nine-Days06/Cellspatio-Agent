@@ -14,7 +14,9 @@ import { SaveAnswerButton } from '@/components/SaveAnswerButton'
 import { SoftWarnBanner } from '@/components/SoftWarnBanner'
 import { ToolStatus, type ToolStatusEntry } from '@/components/ToolStatus'
 import { emptyReasoning, type ReasoningState } from '@/store/chat'
-import type { WireMessage } from '@/lib/types'
+import { navigate } from '@/lib/navigation'
+import { isSelectedClusterBinding, runSearchFromBinding, shortId } from '@/lib/selectedCluster'
+import type { SelectedClusterBinding, WireMessage } from '@/lib/types'
 import { prefersReducedMotion } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
@@ -53,7 +55,31 @@ export interface MessageListProps {
 
 /** 图表、QC 证据或待确认脚本卡片存在时，不用空消息兜底。 */
 function hasContent(message: WireMessage): boolean {
-  return (message.results?.charts?.length ?? 0) > 0 || Boolean(message.pending_script) || Boolean(message.results?.qc_artifacts) || Boolean(message.results?.knowledge_qa) || Boolean(message.results?.knowledge_evidence?.evidence?.length) || Boolean(message.results?.knowledge_evidence?.sources?.length)
+  return (message.results?.charts?.length ?? 0) > 0 || Boolean(message.pending_script) || Boolean(message.results?.qc_artifacts) || Boolean(message.results?.knowledge_qa) || Boolean(message.results?.knowledge_evidence?.evidence?.length) || Boolean(message.results?.knowledge_evidence?.sources?.length) || Boolean(message.results?.selected_cluster)
+}
+
+function SelectedClusterReference({ binding }: { binding: SelectedClusterBinding }) {
+  const search = runSearchFromBinding(binding)
+  return (
+    <div className="mt-2 rounded-lg border border-border bg-muted/30 p-2 text-xs">
+      <p className="text-muted-foreground">
+        本轮引用了所选簇资料 · 聚类尝试 {shortId(binding.cluster_attempt_id)} · marker 尝试{' '}
+        {shortId(binding.marker_attempt_id)} · 簇 {binding.cluster_id} · 版本{' '}
+        {shortId(binding.version, 12)}
+      </p>
+      <a
+        href={`/runs?${search}`}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+          event.preventDefault()
+          navigate('/runs', search)
+        }}
+        className="mt-1 inline-block text-primary underline-offset-2 hover:underline"
+      >
+        回到原运行查看来源
+      </a>
+    </div>
+  )
 }
 
 function MessageRow({
@@ -215,6 +241,9 @@ export function MessageList({
                 projectId={projectId}
               />
             )}
+            {isSelectedClusterBinding(message.results?.selected_cluster) ? (
+              <SelectedClusterReference binding={message.results.selected_cluster} />
+            ) : null}
           </>
         ) : (
           <div>

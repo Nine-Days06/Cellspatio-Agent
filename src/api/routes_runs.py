@@ -18,6 +18,7 @@ from src.api.cluster_candidates import candidate_bundle, marker_rows, payload, t
 from src.api.deps import StoreDep
 from src.api.errors import EVIDENCE_ERRORS
 from src.api.project_runs import SAFE_ARTIFACTS, read_artifact, run_detail, run_summary
+from src.api.selected_cluster import ClusterContextError, cluster_receiver, prepare
 from src.api.stage_lookup import (
     require_cluster_chain,
     require_marker,
@@ -336,6 +337,50 @@ def get_cluster_candidates(
         evidence_version=bundle["evidence_version"],
         unknown=bundle["unknown"],
     )
+
+
+@router.get("/runs/{session_id}/{run_id}/clusters/{attempt_id}/summary")
+def get_cluster_summary(
+    project_id: str,
+    session_id: str,
+    run_id: str,
+    attempt_id: str,
+    request: Request,
+    response: Response,
+    store: StoreDep,
+    marker_attempt_id: str = Query(..., max_length=64),
+    cluster_id: str = Query(..., max_length=32),
+) -> dict[str, Any]:
+    """单簇资料预览：只回身份、摘要、版本与接收方，供一次性方法讨论引用。"""
+    _project(store, project_id)
+    session, run = _run(store, project_id, session_id, run_id)
+    if session.get("archived_at"):
+        raise HTTPException(409, "会话已归档，不能预览单簇资料")
+    attempt, _ = require_cluster_chain(run, attempt_id)
+    marker = require_marker(run, attempt_id, marker_attempt_id)
+    response.headers["Cache-Control"] = "no-store"
+    root, root_error = _root(request, run)
+    if root is None:
+        raise HTTPException(409, root_error or "QC 目录不可读取，请重新预览单簇资料")
+    settings_store = getattr(request.app.state, "llm_settings_store", None)
+    saved = settings_store.get() if settings_store else None
+    agent = getattr(request.app.state, "agent", None)
+    runtime = getattr(agent, "agent_runtime", None)
+    client = getattr(runtime, "llm_client", None)
+    model = getattr(runtime, "model", "") or getattr(agent, "llm_model", "") or ""
+    try:
+        return prepare(
+            project_id=project_id,
+            session_id=session["id"],
+            run=run,
+            cluster=attempt,
+            marker=marker,
+            cluster_id=cluster_id,
+            root=root,
+            recipient=cluster_receiver(saved, client, model),
+        )
+    except ClusterContextError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/runs/{session_id}/{run_id}/clusters/{attempt_id}/annotations")

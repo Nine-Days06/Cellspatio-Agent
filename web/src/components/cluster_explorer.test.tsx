@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ClusterExplorer } from '@/components/ClusterExplorer'
+import { previewSelectedCluster } from '@/lib/api'
 import type { MarkerState, ProjectRunUmap, RunAttempt } from '@/lib/types'
 
 const state = vi.hoisted(() => ({
@@ -9,6 +10,8 @@ const state = vi.hoisted(() => ({
   calls: [] as string[],
   candidateClusters: [] as (string | null | undefined)[],
   candidateCalls: [] as string[],
+  candidateMarkers: [] as string[],
+  knowledgeBackend: 'local' as string | null,
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -17,8 +20,9 @@ vi.mock('@/lib/api', () => ({
     return { ...state.umap!, attempt_id: attempt }
   }),
   fetchMarkers: vi.fn(async () => state.markers),
-  fetchClusterCandidates: vi.fn(async (_p: string, _s: string, _r: string, attempt: string) => {
+  fetchClusterCandidates: vi.fn(async (_p: string, _s: string, _r: string, attempt: string, marker: string) => {
     state.candidateCalls.push(attempt)
+    state.candidateMarkers.push(marker)
     return {
       run_id: 'run-1',
       revision: 3,
@@ -55,6 +59,37 @@ vi.mock('@/lib/api', () => ({
       unknown: false,
     }
   }),
+  fetchKnowledgeSettings: vi.fn(async () => ({
+    backend: state.knowledgeBackend,
+    remote_url: null,
+    has_token: false,
+  })),
+  previewSelectedCluster: vi.fn(async (
+    project: string,
+    session: string,
+    run: string,
+    clusterAttempt: string,
+    markerAttempt: string,
+    cluster: string,
+  ) => ({
+    identity: {
+      project_id: project,
+      session_id: session,
+      run_id: run,
+      cluster_attempt_id: clusterAttempt,
+      marker_attempt_id: markerAttempt,
+      cluster_id: cluster,
+      review_id: 'r1',
+    },
+    summary: '以下是单簇资料\n- 聚类簇：0',
+    version: 'a'.repeat(64),
+    recipient: {
+      provider: 'openai',
+      model: 'gpt-x',
+      endpoint: 'b'.repeat(16),
+      endpoint_label: 'api.example.com',
+    },
+  })),
   fetchClusterAnnotations: vi.fn(async () => ({
     run_id: 'run-1',
     cluster_attempt_id: 'a1',
@@ -116,17 +151,27 @@ vi.mock('@/lib/api', () => ({
   fetchProjectRunArtifact: vi.fn(),
 }))
 
-type Handler = (event: { points?: { customdata?: unknown }[] }) => void
-const plot = vi.hoisted(() => ({ handlers: [] as Handler[] }))
+const plot = vi.hoisted(() => {
+  const store = {
+    handlers: [] as ((event: { points?: { customdata?: unknown }[] }) => void)[],
+    newPlot: vi.fn(),
+    react: vi.fn(async () => undefined),
+    purge: vi.fn(),
+  }
+  store.newPlot.mockImplementation(async () => ({
+    on: (_event: string, handler: (event: { points?: { customdata?: unknown }[] }) => void) => {
+      store.handlers.push(handler)
+    },
+  }))
+  return store
+})
 
 vi.mock('plotly.js-dist-min', () => ({
   get default() {
     return {
-      newPlot: vi.fn(async () => ({
-        on: (_event: string, handler: Handler) => plot.handlers.push(handler),
-        purge: vi.fn(),
-      })),
-      react: vi.fn(async () => undefined),
+      newPlot: plot.newPlot,
+      react: plot.react,
+      purge: plot.purge,
     }
   },
 }))
@@ -256,6 +301,41 @@ describe('ClusterExplorer', () => {
     expect(screen.getByRole('status', { name: '选择摘要' })).toHaveTextContent('全图 · 4 细胞 · 2 簇')
   })
 
+  it('UMAP 卸载时调用 Plotly.purge(graphDiv)', async () => {
+    state.umap = umap
+    state.markers = markers
+    plot.handlers = []
+    plot.purge.mockClear()
+    const { unmount } = renderExplorer()
+    await waitFor(() => expect(plot.handlers).toHaveLength(1))
+    const host = screen.getByTestId('umap-plot')
+
+    unmount()
+
+    expect(plot.purge).toHaveBeenCalledWith(host)
+  })
+
+  it('绘图完成前卸载也会清理迟到的 graphDiv', async () => {
+    state.umap = umap
+    state.markers = markers
+    plot.handlers = []
+    plot.purge.mockClear()
+    let resolvePlot: (element: { on: () => void }) => void = () => {}
+    plot.newPlot.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolvePlot = resolve
+      }),
+    )
+    const { unmount } = renderExplorer()
+    await waitFor(() => expect(plot.newPlot).toHaveBeenCalled())
+
+    unmount()
+    const lateElement = { on: () => {} }
+    resolvePlot(lateElement)
+
+    await waitFor(() => expect(plot.purge).toHaveBeenCalledWith(lateElement))
+  })
+
   it('切换聚类尝试清空选择并重新读取该尝试坐标', async () => {
     state.umap = umap
     state.markers = markers
@@ -331,6 +411,232 @@ describe('ClusterExplorer', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存记录' }))
 
     expect(await screen.findByText('记录已保存。')).toBeInTheDocument()
+  })
+
+  it('历史 focus 精确选择原 marker 尝试，不偷换为最新尝试', async () => {
+    state.umap = umap
+    state.markers = {
+      ...markers,
+      attempts: [
+        { ...markers.attempts[0], attempt_id: 'm1', review: { ...markers.attempts[0].review!, decision: 'accepted' } },
+        { ...markers.attempts[0], attempt_id: 'm2', review: { ...markers.attempts[0].review!, decision: 'accepted' } },
+      ],
+    }
+    state.candidateClusters = []
+    state.candidateCalls = []
+    state.candidateMarkers = []
+    plot.handlers = []
+    render(
+      <ClusterExplorer
+        projectId="p1"
+        sessionId="s1"
+        runId="run-1"
+        attempts={attempts}
+        focus={{ cluster_attempt_id: 'a1', marker_attempt_id: 'm1', cluster_id: '0' }}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /m1 · 完成/ })).toHaveAttribute('aria-pressed', 'true'))
+    expect(screen.getByRole('button', { name: /m2 · 完成/ })).toHaveAttribute('aria-pressed', 'false')
+    await waitFor(() => expect(state.candidateMarkers).toContain('m1'))
+    expect(state.candidateMarkers).not.toContain('m2')
+  })
+
+  it('原 marker 尝试缺失时明确提示且不自动回落最新', async () => {
+    state.umap = umap
+    state.markers = {
+      ...markers,
+      attempts: [{ ...markers.attempts[0], attempt_id: 'm2', review: { ...markers.attempts[0].review!, decision: 'accepted' } }],
+    }
+    state.candidateCalls = []
+    state.candidateMarkers = []
+    plot.handlers = []
+    render(
+      <ClusterExplorer
+        projectId="p1"
+        sessionId="s1"
+        runId="run-1"
+        attempts={attempts}
+        focus={{ cluster_attempt_id: 'a1', marker_attempt_id: 'missing', cluster_id: '0' }}
+      />,
+    )
+
+    expect(await screen.findByText(/原引用的 marker 尝试已缺失/)).toBeInTheDocument()
+    expect(state.candidateMarkers).toEqual([])
+  })
+
+  it('原引用的簇已缺失时明确告警，不伪选、不读取摘要、不切其他簇', async () => {
+    state.umap = umap
+    state.markers = {
+      ...markers,
+      attempts: [{ ...markers.attempts[0], review: { ...markers.attempts[0].review!, decision: 'accepted' } }],
+    }
+    state.candidateMarkers = []
+    const clear = vi.fn()
+    render(
+      <ClusterExplorer
+        projectId="p1"
+        sessionId="s1"
+        runId="run-1"
+        attempts={attempts}
+        focus={{ cluster_attempt_id: 'a1', marker_attempt_id: 'm1', cluster_id: '999' }}
+        onClearFocus={clear}
+      />,
+    )
+
+    expect(await screen.findByText(/原引用的簇 999 已缺失或无法核对/)).toBeInTheDocument()
+    expect(screen.queryByText(/已选簇 999/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/簇 999 · marker/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /簇 0，2 细胞/ })).toHaveAttribute('aria-pressed', 'false')
+    expect(state.candidateMarkers).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: '清除原引用定位' }))
+    expect(clear).toHaveBeenCalledTimes(1)
+  })
+
+  it('回链簇只有尺寸行但无有效细胞/坐标时仍按缺失处理', async () => {
+    state.umap = {
+      ...umap,
+      cluster_sizes: [
+        ...(umap.cluster_sizes ?? []),
+        { cluster_id: '999', cells: undefined as unknown as number, proportion: undefined as unknown as number },
+      ],
+    }
+    state.markers = {
+      ...markers,
+      attempts: [{ ...markers.attempts[0], review: { ...markers.attempts[0].review!, decision: 'accepted' } }],
+    }
+    state.candidateMarkers = []
+    render(
+      <ClusterExplorer
+        projectId="p1"
+        sessionId="s1"
+        runId="run-1"
+        attempts={attempts}
+        focus={{ cluster_attempt_id: 'a1', marker_attempt_id: 'm1', cluster_id: '999' }}
+      />,
+    )
+
+    expect(await screen.findByText(/原引用的簇 999 已缺失或无法核对/)).toBeInTheDocument()
+    expect(screen.queryByText(/已选簇 999/)).not.toBeInTheDocument()
+    expect(state.candidateMarkers).toEqual([])
+  })
+
+  it('原聚类尝试缺失时提示失效并提供清除入口', async () => {
+    state.umap = umap
+    state.markers = markers
+    const clear = vi.fn()
+    render(
+      <ClusterExplorer
+        projectId="p1"
+        sessionId="s1"
+        runId="run-1"
+        attempts={attempts}
+        focus={{ cluster_attempt_id: 'gone', marker_attempt_id: 'm1', cluster_id: '0' }}
+        onClearFocus={clear}
+      />,
+    )
+    expect(screen.getByText(/原引用的聚类尝试/)).toHaveTextContent('没有自动改用其他尝试')
+    fireEvent.click(screen.getByRole('button', { name: '查看本运行其他尝试' }))
+    expect(clear).toHaveBeenCalledTimes(1)
+  })
+
+  it('预览实际发送文本后可确认进入同源会话', async () => {
+    state.umap = umap
+    state.markers = {
+      ...markers,
+      attempts: [{ ...markers.attempts[0], review: { ...markers.attempts[0].review!, decision: 'accepted' } }],
+    }
+    state.knowledgeBackend = 'local'
+    plot.handlers = []
+    const pushState = vi.spyOn(window.history, 'pushState')
+    render(
+      <ClusterExplorer
+        projectId="p1"
+        sessionId="s1"
+        runId="run-1"
+        attempts={attempts}
+        focus={{ cluster_attempt_id: 'a1', marker_attempt_id: 'm1', cluster_id: '0' }}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '预览并引用到方法讨论' }))
+    expect(await screen.findByText(/以下是单簇资料/)).toBeInTheDocument()
+    expect(screen.getByText(/api\.example\.com/)).toBeInTheDocument()
+    expect(screen.getByText(/只检索本机资料库/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '进入原会话讨论' }))
+    expect(pushState).toHaveBeenCalled()
+    expect(window.location.pathname).toBe('/workspace')
+    expect(window.location.search).toBe('?session=s1')
+  })
+
+  it('切换 marker 尝试后丢弃迟到预览，不把旧摘要显示到新尝试', async () => {
+    state.umap = umap
+    state.markers = {
+      ...markers,
+      attempts: [
+        { ...markers.attempts[0], attempt_id: 'm1', review: { ...markers.attempts[0].review!, decision: 'accepted' } },
+        { ...markers.attempts[0], attempt_id: 'm2', review: { ...markers.attempts[0].review!, decision: 'accepted' } },
+      ],
+    }
+    plot.handlers = []
+    let resolvePreview: (value: unknown) => void = () => {}
+    vi.mocked(previewSelectedCluster).mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolvePreview = resolve as (value: unknown) => void
+      }) as never,
+    )
+    render(
+      <ClusterExplorer
+        projectId="p1"
+        sessionId="s1"
+        runId="run-1"
+        attempts={attempts}
+        focus={{ cluster_attempt_id: 'a1', marker_attempt_id: 'm1', cluster_id: '0' }}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '预览并引用到方法讨论' }))
+    fireEvent.click(screen.getByRole('button', { name: /m2 · 完成/ }))
+    resolvePreview({
+      identity: {
+        project_id: 'p1',
+        session_id: 's1',
+        run_id: 'run-1',
+        cluster_attempt_id: 'a1',
+        marker_attempt_id: 'm1',
+        cluster_id: '0',
+        review_id: 'r1',
+      },
+      summary: '迟到的旧摘要',
+      version: 'a'.repeat(64),
+      recipient: { provider: 'openai', model: 'gpt-x', endpoint: 'b'.repeat(16), endpoint_label: 'api.example.com' },
+    })
+
+    await waitFor(() => expect(screen.queryByText(/迟到的旧摘要/)).not.toBeInTheDocument())
+  })
+
+  it('预览失败显示错误且不装入附件', async () => {
+    state.umap = umap
+    state.markers = {
+      ...markers,
+      attempts: [{ ...markers.attempts[0], review: { ...markers.attempts[0].review!, decision: 'accepted' } }],
+    }
+    plot.handlers = []
+    vi.mocked(previewSelectedCluster).mockRejectedValueOnce(new Error('复核已变化，请重新预览'))
+    render(
+      <ClusterExplorer
+        projectId="p1"
+        sessionId="s1"
+        runId="run-1"
+        attempts={attempts}
+        focus={{ cluster_attempt_id: 'a1', marker_attempt_id: 'm1', cluster_id: '0' }}
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '预览并引用到方法讨论' }))
+    expect(await screen.findByText(/复核已变化，请重新预览/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '进入原会话讨论' })).not.toBeInTheDocument()
   })
 })
 

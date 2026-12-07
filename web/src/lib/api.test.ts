@@ -7,6 +7,7 @@ import {
   fetchSidebar,
   listSessions,
   logout,
+  previewSelectedCluster,
 } from '@/lib/api'
 import { readPendingTurn, writePendingTurn } from '@/lib/turnResume'
 
@@ -111,6 +112,15 @@ describe('请求形状', () => {
       asset_id: 'GSE1',
       query: '肝癌',
     })
+  })
+
+  it('previewSelectedCluster → GET summary 且带 marker 尝试与簇参数', async () => {
+    mockFetch(() => jsonResponse(200, { identity: {}, summary: 'x', version: 'v', recipient: {} }))
+    await previewSelectedCluster('p1', 's1', 'r1', 'a1', 'm1', '0')
+    expect(lastRequest?.url).toBe(
+      '/api/projects/p1/runs/s1/r1/clusters/a1/summary?marker_attempt_id=m1&cluster_id=0',
+    )
+    expect(lastRequest?.init).toBeUndefined()
   })
 })
 

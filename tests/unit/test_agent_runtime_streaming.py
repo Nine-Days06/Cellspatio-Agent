@@ -732,6 +732,80 @@ def test_plain_chat_streams_per_chunk_by_default(monkeypatch):
     assert result["message"] == "普通回答"
 
 
+@pytest.mark.parametrize(("finish_reason"), [None, "stop"])
+def test_discussion_stream_exact_comparison_signal_emits_only_fixed_question(
+    monkeypatch: pytest.MonkeyPatch,
+    finish_reason: str | None,
+) -> None:
+    """信号可跨 chunk，最终只发应用固定问题，不触发检索。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    signal = "[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]"
+    question = (
+        "请先明确比较目标：你是想找细胞亚群的簇 marker，还是比较同一细胞类型在不同条件下的表达？"
+    )
+    llm = FakeStreamLLM(
+        [
+            [
+                _text_chunk(signal[:12]),
+                _text_chunk(signal[12:], finish_reason=finish_reason),
+            ]
+        ]
+    )
+    runtime, wm = _runtime(llm, FakeWM({}))
+    sink = EventSink()
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True, on_event=sink)
+
+    deltas = [
+        event["text"]
+        for event in sink.events
+        if event.get("type") == "delta" and event.get("source") != "reasoning"
+    ]
+    assert wm.calls == []
+    assert deltas == [question]
+    assert not any(event.get("type") == "tool_status" for event in sink.events)
+    assert result == {
+        "status": "success",
+        "type": "general_response",
+        "message": question,
+    }
+
+
+@pytest.mark.parametrize(
+    ("content", "finish_reason"),
+    [
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]\n额外文字", "stop"),
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]", "length"),
+    ],
+)
+def test_discussion_stream_nonexact_or_truncated_signal_keeps_automatic_search(
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    finish_reason: str,
+) -> None:
+    """流式边界与非流式相同，失效信号不能发布成澄清问题。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeStreamLLM(
+        [
+            [_text_chunk(content, finish_reason=finish_reason)],
+            [_text_chunk("基于 [E1] 的方法讨论" + _claims_block("E1"))],
+        ]
+    )
+    runtime, wm = _runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+    sink = EventSink()
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True, on_event=sink)
+
+    deltas = [
+        event["text"]
+        for event in sink.events
+        if event.get("type") == "delta" and event.get("source") != "reasoning"
+    ]
+    assert [call[0] for call in wm.calls] == ["search_knowledge"]
+    assert deltas == ["基于 [E1] 的方法讨论"]
+    assert result["outcome"] == "supported_answer"
+
+
 def test_search_turn_buffers_final_answer_to_one_delta(monkeypatch):
     """真正调用检索后，最终回答才缓冲到校验完成一次性发射。"""
     monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")

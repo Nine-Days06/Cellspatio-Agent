@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import re
 import time
 from collections.abc import Iterable
@@ -23,6 +24,8 @@ from src.knowledge.curated_sources import CELLMARKER_PATH
 MAX_CANDIDATES = 5
 MAX_MARKERS = 8
 MAX_EVIDENCE = 4
+# 单行标识与效应量都要有界：预览、候选与注释共用同一份清洗规则。
+MAX_TOKEN_CHARS = 64
 
 logger = logging.getLogger(__name__)
 _SPLIT = re.compile(r"[,;，、/|]")
@@ -69,18 +72,34 @@ def marker_rows(path: Path | None = None) -> tuple[tuple[str, str, str, str, str
     return _load_rows(str(file), file.stat().st_mtime)
 
 
+def clean_token(value: object, limit: int = MAX_TOKEN_CHARS) -> str | None:
+    """只接受去空白后非空的单行可打印标识；超长或含空白/控制字符视为无效。"""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > limit:
+        return None
+    if any(character.isspace() or not character.isprintable() for character in text):
+        return None
+    return text
+
+
 def top_markers(attempt: dict[str, Any], cluster_id: str) -> list[dict[str, Any]]:
-    """按 avg_log2FC 取该簇最强 marker，最多 MAX_MARKERS 个符号。"""
+    """按 avg_log2FC 取该簇最强 marker，最多 MAX_MARKERS 个有界符号。"""
     picked: dict[str, dict[str, Any]] = {}
     for row in verified_rows(attempt, "markers.csv"):
-        if row.get("cluster_id") != cluster_id or not row.get("symbol"):
+        if row.get("cluster_id") != cluster_id:
+            continue
+        symbol = clean_token(row.get("symbol"))
+        if symbol is None:
             continue
         try:
-            score = float(row.get("avg_log2FC") or 0)
-        except ValueError:
-            score = 0.0
-        symbol = row["symbol"]
-        if symbol not in picked or score > picked[symbol]["score"]:
+            score = float(row.get("avg_log2FC"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(score):
+            continue
+        if symbol not in picked or score > picked[symbol]["avg_log2FC"]:
             picked[symbol] = {"symbol": symbol, "avg_log2FC": score}
     ordered = sorted(picked.values(), key=lambda item: item["avg_log2FC"], reverse=True)
     return [

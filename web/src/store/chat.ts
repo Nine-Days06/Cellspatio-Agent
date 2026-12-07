@@ -12,6 +12,7 @@ import { clearPendingTurn, readPendingTurn, writePendingTurn } from '@/lib/turnR
 import {
   chartFromEvent,
   type ChartItem,
+  type ClusterContextSelection,
   type DataCardPayload,
   type ResearchContextSelection,
   type ScriptCardPayload,
@@ -23,6 +24,7 @@ export type NoticeKind = 'info' | 'error'
 export interface ChatNotice {
   kind: NoticeKind
   text: string
+  code?: 'cluster-context-rejected'
 }
 
 /** turn 收尾原因；error 不走 endTurn（由 error 事件 / catch 的 failTurn 处理）。 */
@@ -119,6 +121,7 @@ interface ChatState {
     researchContext?: ResearchContextSelection,
     submissionId?: string,
     discussion?: boolean,
+    clusterContext?: ClusterContextSelection,
   ) => Promise<void>
   /** 上一次提交身份；重试沿用它，服务端据此识别为同一回合 */
   lastSubmissionId: string | null
@@ -538,12 +541,14 @@ export function createChatStore() {
         activePartialId = partial.id
       },
 
-      async send(prompt, researchContext, reuseSubmissionId, discussion) {
+      async send(prompt, researchContext, reuseSubmissionId, discussion, clusterContext) {
         const { sessionId, busy } = get()
         if (busy || !sessionId) return
 
         // 重试回放：用户消息已在 history 里，服务端也不会重复落库。
-        get().beginTurn(prompt, reuseSubmissionId === undefined)
+        const appendedUser = reuseSubmissionId === undefined
+        get().beginTurn(prompt, appendedUser)
+        const optimisticUserId = appendedUser ? (get().history.at(-1)?.id ?? null) : null
         // 新提交会开启新一轮；回放同一提交则保留断线半截，等 done 原位替换。
         if (reuseSubmissionId === undefined) activePartialId = null
         const controller = new AbortController()
@@ -565,6 +570,7 @@ export function createChatStore() {
             sessionId,
             prompt,
             researchContext,
+            clusterContext,
             submissionId,
           ...(discussion ? { discussion } : {}),
             signal: controller.signal,
@@ -596,6 +602,26 @@ export function createChatStore() {
           })
         } catch (err) {
           if (!isCurrent()) return
+          if (
+            clusterContext &&
+            appendedUser &&
+            err instanceof ApiError &&
+            err.status === 409 &&
+            activeTurn === null
+          ) {
+            // 回合尚未被服务端受理：撤下本次乐观提问，避免把未提交内容留进历史。
+            set((state) => ({
+              lastSubmissionId: null,
+              history:
+                optimisticUserId === null
+                  ? state.history
+                  : state.history.filter((message) => message.id !== optimisticUserId),
+            }))
+            const text = err instanceof Error ? err.message : String(err)
+            get().failTurn(text)
+            get().setNotice({ kind: 'error', text, code: 'cluster-context-rejected' })
+            return
+          }
           if (err instanceof ApiError && (err.status === 410 || err.status === 404)) {
             // 该提交已被淘汰：再重试只会重复 410，按已保存历史重新同步。
             clearPendingTurn(sessionId)

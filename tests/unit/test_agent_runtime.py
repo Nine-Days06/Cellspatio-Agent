@@ -90,20 +90,19 @@ class FakeWM:
         source_id=None,
         include_run_memory=False,
         all_projects=False,
+        backend=None,
     ):
-        self.calls.append(
-            (
-                "search_knowledge",
-                {
-                    "query": query,
-                    "scope": scope,
-                    "max_evidence": max_evidence,
-                    "cursor": cursor,
-                    "sources_only": sources_only,
-                    "source_id": source_id,
-                },
-            )
-        )
+        recorded = {
+            "query": query,
+            "scope": scope,
+            "max_evidence": max_evidence,
+            "cursor": cursor,
+            "sources_only": sources_only,
+            "source_id": source_id,
+        }
+        if backend is not None:
+            recorded["backend"] = backend
+        self.calls.append(("search_knowledge", recorded))
         result = self.results["search_knowledge"]
         return result.pop(0) if isinstance(result, list) else result
 
@@ -1742,6 +1741,96 @@ def test_discussion_without_tool_call_auto_searches(monkeypatch):
     assert runtime.workflow_manager.calls[0][0] == "search_knowledge"
     assert len(llm.calls) == 2
     assert result["message"] == "基于 [E1] 的方法讨论"
+
+
+def test_discussion_exact_comparison_signal_returns_fixed_question_without_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """检索前收到应用约定的完整信号时，直接显示固定追问。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    signal = "[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]"
+    question = (
+        "请先明确比较目标：你是想找细胞亚群的簇 marker，还是比较同一细胞类型在不同条件下的表达？"
+    )
+    llm = FakeLLM([_text_response(signal, finish_reason="stop")])
+    runtime, wm = _make_runtime(llm)
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True)
+
+    assert wm.calls == []
+    assert len(llm.calls) == 1
+    assert result == {
+        "status": "success",
+        "type": "general_response",
+        "message": question,
+    }
+
+
+@pytest.mark.parametrize(
+    ("content", "finish_reason"),
+    [
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]\n额外文字", "stop"),
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]", "length"),
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]", "tool_calls"),
+    ],
+)
+def test_discussion_nonexact_or_truncated_signal_keeps_automatic_search(
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    finish_reason: str,
+) -> None:
+    """额外正文、显式截断或异常结束原因都不能绕过检索门禁。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _text_response(content, finish_reason=finish_reason),
+            _text_response("基于 [E1] 的方法讨论" + _claims_block("E1")),
+        ]
+    )
+    runtime, wm = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True)
+
+    assert [call[0] for call in wm.calls] == ["search_knowledge"]
+    assert result["outcome"] == "supported_answer"
+    assert result["message"] == "基于 [E1] 的方法讨论"
+
+
+def test_plain_chat_does_not_interpret_comparison_signal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """控制信号只在只读方法讨论中处理，普通对话原样返回模型正文。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    signal = "[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]"
+    llm = FakeLLM([_text_response(signal, finish_reason="stop")])
+    runtime, wm = _make_runtime(llm)
+
+    result = runtime.execute("解释这个标记", discussion=False)
+
+    assert wm.calls == []
+    assert result["message"] == signal
+
+
+def test_discussion_signal_after_search_keeps_evidence_and_citation_gates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """已经发生检索后，即使正文是信号也必须走原有证据与引用收口。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    signal = "[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]"
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "比较方法"}),
+            _text_response(signal, finish_reason="stop"),
+            _text_response("仍未引用"),
+        ]
+    )
+    runtime, wm = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True)
+
+    assert [call[0] for call in wm.calls] == ["search_knowledge"]
+    assert result["outcome"] == "citation_invalid"
+    assert result["message"] != signal
 
 
 def test_remote_without_url_or_token_reports_unconfigured(monkeypatch):
