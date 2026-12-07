@@ -191,6 +191,9 @@ class FakeRuntime:
         context=None,
         on_event=None,
         research_context=None,
+        cluster_context=None,
+        knowledge_backend=None,
+        knowledge_unavailable=None,
         discussion: bool = False,
     ):
         self.calls.append(
@@ -198,6 +201,9 @@ class FakeRuntime:
                 "user_input": user_input,
                 "context": context,
                 "research_context": research_context,
+                "cluster_context": cluster_context,
+                "knowledge_backend": knowledge_backend,
+                "knowledge_unavailable": knowledge_unavailable,
                 "discussion": discussion,
             }
         )

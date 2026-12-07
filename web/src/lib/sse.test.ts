@@ -86,6 +86,34 @@ describe('streamChat 帧解析', () => {
     })
   })
 
+  it('仅在该轮装入所选簇时携带完整 cluster_context', async () => {
+    const captured: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      captured.push(String(init?.body))
+      return sseResponse([frame({ type: 'done', message_id: 1 })])
+    })
+    const clusterContext = {
+      project_id: 'p1',
+      session_id: 's1',
+      run_id: 'r1',
+      cluster_attempt_id: 'a1',
+      marker_attempt_id: 'm1',
+      cluster_id: '0',
+      review_id: '0123456789abcdef0123456789abcdef',
+      version: 'a'.repeat(64),
+      recipient: { provider: 'openai', model: 'gpt-x', endpoint: 'b'.repeat(16), endpoint_label: 'api.example.com' },
+    }
+
+    await streamChat(options(capture()))
+    await streamChat({ ...options(capture()), discussion: true, clusterContext })
+
+    expect(JSON.parse(captured[0])).not.toHaveProperty('cluster_context')
+    expect(JSON.parse(captured[1])).toMatchObject({
+      discussion: true,
+      cluster_context: clusterContext,
+    })
+  })
+
   it('连续多帧按顺序分发，中文不乱码', async () => {
     const c = capture()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(

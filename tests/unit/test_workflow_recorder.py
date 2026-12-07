@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.control.provenance import sha256_text
 from src.control.workflow_recorder import WorkflowRecorder
 from src.schemas.workflow import (
     IntentRecord,
@@ -38,6 +39,88 @@ def test_script_for_provenance_reads_registered_script(tmp_path):
     )
 
     assert WorkflowRecorder._script_for_provenance(execution) == "print('qc')"
+
+
+@pytest.mark.parametrize("analysis_type", ["differential_expression", "spatial"])
+@pytest.mark.parametrize("mode", ["package", "git"])
+def test_script_for_provenance_prefers_successful_dynamic_step(analysis_type, mode):
+    """Git 与打包动态运行成功时，实际脚本都取登记成功步骤。"""
+    execution = SimpleNamespace(
+        meta={
+            "provenance": {"mode": mode},
+            "dynamic_script": {
+                "status": "success",
+                "script": "print('approved')",
+            },
+        },
+        steps=[
+            SimpleNamespace(
+                step_type="analysis",
+                tool="Rscript",
+                params={"script": "print('failed')"},
+                output=SimpleNamespace(status="error"),
+            ),
+            SimpleNamespace(
+                step_type="analysis",
+                tool="Rscript",
+                params={"script": "print('actual success')"},
+                output=SimpleNamespace(status="success"),
+            ),
+        ],
+        outputs=[],
+    )
+
+    assert analysis_type
+    assert WorkflowRecorder._script_for_provenance(execution) == "print('actual success')"
+
+
+def test_script_for_provenance_keeps_approval_when_dynamic_run_failed():
+    """动态运行整体失败时，不把局部成功步骤误当权威脚本。"""
+    execution = SimpleNamespace(
+        meta={
+            "provenance": {"mode": "package"},
+            "dynamic_script": {
+                "status": "failed",
+                "script": "print('approved')",
+            },
+        },
+        steps=[
+            SimpleNamespace(
+                step_type="analysis",
+                tool="Rscript",
+                params={"script": "print('actual success')"},
+                output=SimpleNamespace(status="success"),
+            ),
+        ],
+        outputs=[],
+    )
+
+    assert WorkflowRecorder._script_for_provenance(execution) == "print('approved')"
+
+
+def test_script_for_provenance_ignores_step_when_execution_result_failed():
+    """动态标记和局部步骤成功，但整体结果明确失败时仍保留审批稿。"""
+    execution = SimpleNamespace(
+        meta={
+            "provenance": {"mode": "package"},
+            "dynamic_script": {
+                "status": "success",
+                "script": "print('approved')",
+            },
+            "execution_result": {"status": "error"},
+        },
+        steps=[
+            SimpleNamespace(
+                step_type="analysis",
+                tool="Rscript",
+                params={"script": "print('actual success')"},
+                output=SimpleNamespace(status="success"),
+            ),
+        ],
+        outputs=[],
+    )
+
+    assert WorkflowRecorder._script_for_provenance(execution) == "print('approved')"
 
 
 def _make_intent() -> "IntentRecord":
@@ -526,3 +609,61 @@ def test_finish_run_writes_provenance_and_capsule(tmp_path, monkeypatch):
     capsule_meta = json.loads((capsule / "meta.json").read_text(encoding="utf-8"))
     assert capsule_meta["provenance"] == provenance
     assert not (tmp_path / "snapshots").exists()
+
+
+@pytest.mark.parametrize("analysis_type", ["differential_expression", "spatial"])
+@pytest.mark.parametrize("mode", ["package", "git"])
+def test_finish_run_hashes_successful_step_script_without_capsule(
+    tmp_path, monkeypatch, analysis_type, mode
+):
+    """完成运行在 Git 与打包模式都按成功步骤采集指纹。"""
+    captured = {}
+
+    def fake_capture(**kwargs):
+        captured.update(kwargs)
+        script = kwargs.get("script")
+        return {
+            "mode": mode,
+            "script_sha256": sha256_text(script) if script else None,
+        }
+
+    monkeypatch.setattr("src.control.workflow_recorder.capture_provenance", fake_capture)
+    recorder = WorkflowRecorder(wrroc_base_dir=str(tmp_path / "wrroc"), repo_root=tmp_path)
+    run_id = recorder.start_execution(
+        intent={
+            "type": "analysis",
+            "analysis_type": analysis_type,
+            "original_input": "test",
+        },
+        parameters={},
+        user_input="test",
+        context={},
+    )
+    execution = recorder.get_record(run_id)
+    execution.meta["dynamic_script"] = {
+        "status": "success",
+        "script": "print('approved')",
+    }
+    recorder.record_step(
+        run_id,
+        step_id="script_execution_0",
+        step_type="analysis",
+        tool="Rscript",
+        params={"script": "print('failed')"},
+        output={"status": "error", "error": "failed"},
+    )
+    recorder.record_step(
+        run_id,
+        step_id="script_execution_1",
+        step_type="analysis",
+        tool="Rscript",
+        params={"script": "print('actual success')"},
+        output={"status": "success", "result": {"returncode": 0}},
+    )
+
+    recorder.finish_run(run_id)
+
+    assert captured["script"] == "print('actual success')"
+    stored = json.loads((tmp_path / "wrroc" / run_id / "workflow.json").read_text(encoding="utf-8"))
+    assert stored["meta"]["provenance"]["script_sha256"] == sha256_text("print('actual success')")
+    assert execution.meta["dynamic_script"]["script"] == "print('approved')"

@@ -36,6 +36,31 @@ def test_prepare_history_returns_equal_copy_for_short_message():
     assert out[0] is not src[0]  # 但是副本，避免污染原对象
 
 
+def test_prepare_history_replaces_selected_cluster_answer_with_placeholder():
+    """带所选簇的答复只留位置；正文、论断与来源不进入下一轮或压缩输入。"""
+    messages = [
+        {"role": "user", "content": "讨论这个簇"},
+        {
+            "role": "assistant",
+            "content": "TEST_CLUSTER_MARKER_17 3.42 复述",
+            "results": {
+                "selected_cluster": {"run_id": "run-a", "version": "v"},
+                "knowledge_evidence": {"claims": ["CD3D 高表达"]},
+            },
+        },
+        {"role": "user", "content": "继续"},
+    ]
+
+    prepared = prepare_history(messages)
+
+    assert len(prepared) == len(messages)
+    assert prepared[1]["content"] == compact.SELECTED_CLUSTER_PLACEHOLDER
+    assert prepared[1]["results"] is None
+    assert "TEST_CLUSTER_MARKER_17" not in str(prepared)
+    assert "CD3D" not in str(prepared)
+    assert prepared[0] == messages[0] and prepared[2] == messages[2]
+
+
 @pytest.mark.parametrize(
     "outcome", ["supported_answer", "insufficient_evidence", "citation_invalid"]
 )

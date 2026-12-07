@@ -69,6 +69,25 @@ describe('KnowledgeEvidence', () => {
     expect(screen.getByTestId('knowledge-rerank')).toHaveTextContent('重排已应用')
   })
 
+  it.each(['answer_incomplete', 'insufficient_evidence'] as const)(
+    '%s 时保留证据和来源，但不显示保存入口',
+    (outcome) => {
+    window.__TAURI__ = { core: { invoke: vi.fn() } }
+    render(
+      <KnowledgeEvidence
+        data={packageData({ outcome, citations: [], claims: [] })}
+        messageId={7}
+        question="写法是否合适"
+        answer={outcome === 'answer_incomplete' ? '回答未完成' : '证据不足'}
+      />,
+    )
+
+    expect(screen.getByText('文献证据（1 条）')).toBeInTheDocument()
+    expect(screen.getByText('TP53 是抑癌基因。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存到本地知识库' })).toBeNull()
+    },
+  )
+
   it('部分候选重排时如实标注', () => {
     render(
       <KnowledgeEvidence data={packageData({ rerank_status: 'partial' })} messageId={7} />,
@@ -165,4 +184,5 @@ describe('KnowledgeEvidence', () => {
 
 afterEach(() => {
   delete (Element.prototype as unknown as Record<string, unknown>).scrollIntoView
+  delete window.__TAURI__
 })

@@ -85,8 +85,13 @@ python -m src.api
 `python -m src.cli.records export session|project <id> --out record.zip` 导出记录与产物清单。
 清单以已登记的运行身份关联结果、空间图和脚本胶囊；项目目录补录文件标明发现来源。
 `--hash` 计算现存文件 SHA256，`--redact` 显式脱敏路径，默认保留路径且不复制原产物。
-运行记录会写入 `meta.provenance`（构建或 commit、脚本和输入输出哈希、环境指纹）；
+运行记录会写入 `meta.provenance`（构建或 commit、实际成功脚本和输入输出哈希、环境指纹），
+Git 与打包模式的动态运行都按可信成功 `Rscript` 步骤记录脚本指纹；
 需要复现时先用 `python -m src.cli.replay <run_id>` 组装，显式加 `--execute` 才重跑，
+配方先在临时目录备齐再发布，`script.R` 与 `recipe.json` 的输入/输出路径均指向发布后的
+`inputs/`、`outputs/`；配方顶层及溯源内的 `script_sha256` 指向路径重写前的成功稿。
+有权威成功步骤时，显式重跑前会独立重渲染该脚本并核对实际 `script.R` 与两处声明，
+`--copy-inputs` 的副本还会按原记录校验。
 `python -m src.cli.snapshot audit|prune` 盘点或清理 Git 快照与打包 `replays/`。详见
 [使用指南](docs/user/usage_guide.md) 的“溯源与复现”一节。
 
@@ -96,8 +101,11 @@ python -m src.api
 - 复核证据卡会重验本地来源、产物和人工记录；失效记录保留为历史，需检查证据并重新明确复核。
 - 受控单细胞不支持 H5/H5AD、Seurat 对象或 FASTQ；输入必须是 10x MTX 目录或 counts CSV。
 - 单次 R 执行上限 300 秒；超时或失败不会自动重跑。
-- Git 模式复现只恢复已提交 commit，未提交改动和未跟踪文件不会进入复现；打包模式默认
-  只组装配方，`--execute` 才重跑。
+- Git 模式复现从运行目录所在工作树根恢复已提交 commit，未提交改动和未跟踪文件不会
+  进入复现；从子目录运行时，已有普通快照须与完整归档一致才复用，不一致时保留原目录
+  并报错；明确 Git 模式无法验证工作树根或 `snapshots` 祖先是 junction 时返回结构化
+  错误，可读的 package 模式仍走原入口。Git 根既有快照和旧 worktree 保持原快路。打包
+  模式默认只组装配方，`--execute` 才重跑。
 - 默认仍是单进程本地原型；启用公网访客模式后，工作区隔离、临时回收与登录限速会生效，
   但不提供注册、找回密码或高可用调度。公网部署见 [InstaBox 部署](docs/deploy/instabox.md)。
 - Windows 桌面版是当前主要分发方式；源码方式支持 Windows/macOS/Linux。

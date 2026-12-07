@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from src.control.agent_runtime import (
+    ANSWER_INCOMPLETE_MESSAGE,
     DEFAULT_TOOL_RESULT_MAX_CHARS,
 )
-from tests.unit.test_agent_runtime import FakeWM, _text_response, _tool_call_response
+from tests.unit.test_agent_runtime import (
+    FakeWM,
+    _claims_block,
+    _evidence_result,
+    _text_response,
+    _tool_call_response,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -19,9 +27,14 @@ def _legacy_knowledge_tool(monkeypatch):
     monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "legacy")
 
 
-def _text_chunk(text: str) -> SimpleNamespace:
+def _text_chunk(text: str, finish_reason: str | None = None) -> SimpleNamespace:
     return SimpleNamespace(
-        choices=[SimpleNamespace(delta=SimpleNamespace(content=text, tool_calls=None))]
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(content=text, tool_calls=None),
+                finish_reason=finish_reason,
+            )
+        ]
     )
 
 
@@ -719,6 +732,80 @@ def test_plain_chat_streams_per_chunk_by_default(monkeypatch):
     assert result["message"] == "普通回答"
 
 
+@pytest.mark.parametrize(("finish_reason"), [None, "stop"])
+def test_discussion_stream_exact_comparison_signal_emits_only_fixed_question(
+    monkeypatch: pytest.MonkeyPatch,
+    finish_reason: str | None,
+) -> None:
+    """信号可跨 chunk，最终只发应用固定问题，不触发检索。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    signal = "[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]"
+    question = (
+        "请先明确比较目标：你是想找细胞亚群的簇 marker，还是比较同一细胞类型在不同条件下的表达？"
+    )
+    llm = FakeStreamLLM(
+        [
+            [
+                _text_chunk(signal[:12]),
+                _text_chunk(signal[12:], finish_reason=finish_reason),
+            ]
+        ]
+    )
+    runtime, wm = _runtime(llm, FakeWM({}))
+    sink = EventSink()
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True, on_event=sink)
+
+    deltas = [
+        event["text"]
+        for event in sink.events
+        if event.get("type") == "delta" and event.get("source") != "reasoning"
+    ]
+    assert wm.calls == []
+    assert deltas == [question]
+    assert not any(event.get("type") == "tool_status" for event in sink.events)
+    assert result == {
+        "status": "success",
+        "type": "general_response",
+        "message": question,
+    }
+
+
+@pytest.mark.parametrize(
+    ("content", "finish_reason"),
+    [
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]\n额外文字", "stop"),
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]", "length"),
+    ],
+)
+def test_discussion_stream_nonexact_or_truncated_signal_keeps_automatic_search(
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    finish_reason: str,
+) -> None:
+    """流式边界与非流式相同，失效信号不能发布成澄清问题。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeStreamLLM(
+        [
+            [_text_chunk(content, finish_reason=finish_reason)],
+            [_text_chunk("基于 [E1] 的方法讨论" + _claims_block("E1"))],
+        ]
+    )
+    runtime, wm = _runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+    sink = EventSink()
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True, on_event=sink)
+
+    deltas = [
+        event["text"]
+        for event in sink.events
+        if event.get("type") == "delta" and event.get("source") != "reasoning"
+    ]
+    assert [call[0] for call in wm.calls] == ["search_knowledge"]
+    assert deltas == ["基于 [E1] 的方法讨论"]
+    assert result["outcome"] == "supported_answer"
+
+
 def test_search_turn_buffers_final_answer_to_one_delta(monkeypatch):
     """真正调用检索后，最终回答才缓冲到校验完成一次性发射。"""
     monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
@@ -745,6 +832,134 @@ def test_search_turn_buffers_final_answer_to_one_delta(monkeypatch):
     assert result["outcome"] == "supported_answer"
 
 
+@pytest.mark.parametrize(
+    ("finish_reason", "expected_outcome"),
+    [
+        ("stop", "supported_answer"),
+        (None, "supported_answer"),
+        ("length", "answer_incomplete"),
+    ],
+)
+def test_stream_finish_reason_controls_discussion_completeness(
+    monkeypatch: pytest.MonkeyPatch,
+    finish_reason: str | None,
+    expected_outcome: str,
+) -> None:
+    """同正文只改结束原因；空 delta 终块和 usage-only 块都不能丢失 length。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    final_text = "结论 [E1],"
+    if finish_reason != "length":
+        final_text += _claims_block("E1")
+    final_chunks = [_text_chunk(final_text)]
+    if finish_reason is not None:
+        final_chunks.append(_text_chunk("", finish_reason=finish_reason))
+    final_chunks.append(SimpleNamespace(choices=[], usage=SimpleNamespace(total_tokens=9)))
+    llm = FakeStreamLLM(
+        [
+            [_tool_chunk(0, "c1", "search_knowledge", '{"query": "TP53"}')],
+            final_chunks,
+        ]
+    )
+    runtime, _ = _runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+    sink = EventSink()
+
+    result = runtime.execute("讨论方法", discussion=True, on_event=sink)
+
+    content_deltas = [
+        event["text"]
+        for event in sink.events
+        if event.get("type") == "delta" and event.get("source") != "reasoning"
+    ]
+    assert result["outcome"] == expected_outcome
+    if finish_reason == "length":
+        assert result["status"] == "error"
+        assert content_deltas == [result["message"]]
+        assert "结论 [E1]" not in "".join(content_deltas)
+        assert result["results"]["knowledge_evidence"]["citations"] == []
+        assert result["results"]["knowledge_evidence"]["claims"] == []
+        assert result["results"]["knowledge_evidence"]["evidence"][0]["evidence_id"] == "E1"
+    else:
+        assert content_deltas == ["结论 [E1],"]
+        assert result["results"]["knowledge_evidence"]["citations"] == ["E1"]
+
+
+@pytest.mark.parametrize(
+    ("search_result", "expected_outcome"),
+    [
+        (
+            {
+                "status": "success",
+                "type": "knowledge_evidence",
+                "evidence": [],
+                "sources": [],
+                "evidence_count": 0,
+                "outcome": "insufficient_evidence",
+                "continue_tool_loop": True,
+            },
+            "insufficient_evidence",
+        ),
+        (
+            {
+                "status": "error",
+                "type": "knowledge_evidence",
+                "evidence": [],
+                "sources": [],
+                "outcome": "knowledge_unavailable",
+                "continue_tool_loop": True,
+            },
+            "knowledge_unavailable",
+        ),
+    ],
+)
+def test_length_does_not_override_empty_or_unavailable_search(
+    monkeypatch: pytest.MonkeyPatch,
+    search_result: dict[str, Any],
+    expected_outcome: str,
+) -> None:
+    """检索的直接终态优先于模型显式截断。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeStreamLLM(
+        [
+            [_tool_chunk(0, "c1", "search_knowledge", '{"query": "冷门问题"}')],
+            [_text_chunk("模型猜测 [E1],", finish_reason="length")],
+        ]
+    )
+    runtime, _ = _runtime(llm, FakeWM({"search_knowledge": search_result}))
+
+    result = runtime.execute("讨论方法", discussion=True, on_event=EventSink())
+
+    assert result["outcome"] == expected_outcome
+    assert result["message"] != "回答未完成"
+
+
+def test_discussion_buffers_content_before_automatic_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """模型先写正文再跳过工具时，自动补检索前的正文也不能提前下发。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeStreamLLM(
+        [
+            [_text_chunk("自动检索前草稿 [E1]")],
+            [_text_chunk("最终仍未写完 [E1],", finish_reason="length")],
+        ]
+    )
+    runtime, wm = _runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+    sink = EventSink()
+
+    result = runtime.execute("讨论方法", discussion=True, on_event=sink)
+
+    content_deltas = [
+        event["text"]
+        for event in sink.events
+        if event.get("type") == "delta" and event.get("source") != "reasoning"
+    ]
+    assert [call[0] for call in wm.calls] == ["search_knowledge"]
+    assert result["outcome"] == "answer_incomplete"
+    assert content_deltas == [ANSWER_INCOMPLETE_MESSAGE]
+    assert "自动检索前草稿" not in "".join(content_deltas)
+    assert "最终仍未写完" not in "".join(content_deltas)
+
+
 def test_search_turn_streams_reasoning_while_answer_is_buffered(monkeypatch):
     """检索回合缓冲正文，但思考增量仍逐段流出，不被缓冲吞掉。"""
     monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
@@ -754,7 +969,7 @@ def test_search_turn_streams_reasoning_while_answer_is_buffered(monkeypatch):
                 _reasoning_chunk("先找证据"),
                 _tool_chunk(0, "c1", "search_knowledge", '{"query": "TP53"}'),
             ],
-            [_reasoning_chunk("再作答"), _text_chunk("答 [E1]")],
+            [_reasoning_chunk("再作答"), _text_chunk("答 [E1]" + _claims_block("E1"))],
         ]
     )
     evidence = {
@@ -767,7 +982,7 @@ def test_search_turn_streams_reasoning_while_answer_is_buffered(monkeypatch):
     runtime, _ = _runtime(llm, FakeWM({"search_knowledge": evidence}))
     sink = EventSink()
 
-    runtime.execute("TP53 的证据", on_event=sink)
+    runtime.execute("TP53 的证据", discussion=True, on_event=sink)
 
     reasoning = [e["text"] for e in sink.events if e.get("source") == "reasoning"]
     content = [e["text"] for e in sink.events if e.get("type") == "delta" and "source" not in e]

@@ -26,10 +26,20 @@ def _tool_call_response(name: str, arguments: dict) -> SimpleNamespace:
     )
 
 
-def _text_response(content: str) -> SimpleNamespace:
+def _text_response(content: str, finish_reason: str | None = None) -> SimpleNamespace:
     return SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=None))]
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content=content, tool_calls=None),
+                finish_reason=finish_reason,
+            )
+        ]
     )
+
+
+def _claims_block(*evidence_ids: str, text: str = "有本轮证据支撑的论断") -> str:
+    claims = [{"text": text, "evidence_ids": list(evidence_ids)}]
+    return f"\n```claims\n{json.dumps(claims, ensure_ascii=False)}\n```"
 
 
 class FakeLLM:
@@ -80,20 +90,19 @@ class FakeWM:
         source_id=None,
         include_run_memory=False,
         all_projects=False,
+        backend=None,
     ):
-        self.calls.append(
-            (
-                "search_knowledge",
-                {
-                    "query": query,
-                    "scope": scope,
-                    "max_evidence": max_evidence,
-                    "cursor": cursor,
-                    "sources_only": sources_only,
-                    "source_id": source_id,
-                },
-            )
-        )
+        recorded = {
+            "query": query,
+            "scope": scope,
+            "max_evidence": max_evidence,
+            "cursor": cursor,
+            "sources_only": sources_only,
+            "source_id": source_id,
+        }
+        if backend is not None:
+            recorded["backend"] = backend
+        self.calls.append(("search_knowledge", recorded))
         result = self.results["search_knowledge"]
         return result.pop(0) if isinstance(result, list) else result
 
@@ -494,6 +503,52 @@ def test_explicit_claims_block_is_stored_and_stripped(monkeypatch):
     ]
 
 
+def test_plain_chat_keeps_legacy_claims_coercion(monkeypatch):
+    """严格字段形状只作用于带证据的方法讨论，普通对话沿用宽松文本转换。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "TP53"}),
+            _text_response(
+                'TP53 是抑癌基因 [E1]\n```claims\n[{"text": 123, "evidence_ids": ["E1"]}]\n```'
+            ),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("TP53")
+
+    assert result["outcome"] == "supported_answer"
+    assert result["message"] == "TP53 是抑癌基因 [E1]"
+    assert result["results"]["knowledge_evidence"]["claims"] == [
+        {"text": "123", "evidence_ids": ["E1"]}
+    ]
+
+
+def test_plain_chat_keeps_legacy_claim_id_mapping_coercion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """普通对话仍按旧行为迭代 ID 映射的键。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "TP53"}),
+            _text_response(
+                "TP53 是抑癌基因 [E1]\n```claims\n"
+                '[{"text": "TP53 是抑癌基因", "evidence_ids": {"E1": true}}]\n```'
+            ),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("TP53")
+
+    assert result["outcome"] == "supported_answer"
+    assert result["results"]["knowledge_evidence"]["claims"] == [
+        {"text": "TP53 是抑癌基因", "evidence_ids": ["E1"]}
+    ]
+
+
 def test_evidence_ids_continue_across_multiple_tool_calls(monkeypatch):
     """同一轮两次检索的 E 编号接续（E1 → E2），不跨调用重号。"""
     monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
@@ -655,7 +710,9 @@ def test_default_mode_blocks_old_answer_returned_by_fallback(monkeypatch):
     assert "对话模型暂时不可用" in result["message"]
 
 
-def _evidence_result() -> dict:
+def _evidence_result(
+    *, evidence_id: str = "E1", chunk_id: str = "c1", content: str = "TP53 证据"
+) -> dict:
     """构造带一条可引用证据的检索工具结果。"""
     return {
         "status": "success",
@@ -663,14 +720,14 @@ def _evidence_result() -> dict:
         "query": "TP53",
         "evidence": [
             {
-                "evidence_id": "E1",
-                "chunk_id": "c1",
+                "evidence_id": evidence_id,
+                "chunk_id": chunk_id,
                 "title": "A paper",
-                "content": "TP53 证据",
+                "content": content,
                 "file_path": "D:/private/paper.pdf",
             }
         ],
-        "sources": [{"source_id": "s1", "evidence_ids": ["E1"]}],
+        "sources": [{"source_id": "s1", "evidence_ids": [evidence_id]}],
         "evidence_count": 1,
         "continue_tool_loop": True,
     }
@@ -692,9 +749,86 @@ def test_invalid_citation_is_retried_once_then_accepted(monkeypatch):
 
     assert len(llm.calls) == 3
     assert "tools" not in llm.calls[2]
+    assert "[E1]" in llm.calls[2]["messages"][-1]["content"]
+    assert "[E#]" not in llm.calls[2]["messages"][-1]["content"]
     assert result["status"] == "success"
     assert result["message"] == "重写后见 [E1]"
     assert result["outcome"] == "supported_answer"
+
+
+@pytest.mark.parametrize(
+    ("first_content", "second_content", "payload_ids", "expected_id"),
+    [
+        ("短证据", "x" * 5000, [["E1"], []], "E1"),
+        ("x" * 5000, "短证据", [[], ["E2"]], "E2"),
+    ],
+)
+def test_citation_retry_uses_only_evidence_present_in_tool_payload(
+    monkeypatch: pytest.MonkeyPatch,
+    first_content: str,
+    second_content: str,
+    payload_ids: list[list[str]],
+    expected_id: str,
+) -> None:
+    """只从实际回灌 JSON 取例，无论 trace 保留哪个编号。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    monkeypatch.setenv("AGENT_TOOL_RESULT_MAX_CHARS", "1000")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "q1"}),
+            _tool_call_response("search_knowledge", {"query": "q2"}),
+            _text_response("没有引用"),
+            _text_response(f"重写后见 [{expected_id}]" + _claims_block(expected_id)),
+        ]
+    )
+    results = [
+        _evidence_result(content=first_content),
+        _evidence_result(evidence_id="E2", chunk_id="c2", content=second_content),
+    ]
+    runtime, wm = _make_runtime(llm, FakeWM({"search_knowledge": results}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert [call[0] for call in wm.calls] == ["search_knowledge", "search_knowledge"]
+    assert [item["function"]["name"] for item in llm.calls[0]["tools"]] == ["search_knowledge"]
+    note = llm.calls[3]["messages"][-1]["content"]
+    tool_messages = [
+        message for message in llm.calls[3]["messages"] if message.get("role") == "tool"
+    ]
+    payload_evidence_ids = [
+        [item["evidence_id"] for item in json.loads(message["content"]).get("evidence") or []]
+        for message in tool_messages
+    ]
+    assert payload_evidence_ids == payload_ids
+    assert result["results"]["knowledge_evidence"]["evidence_count"] == 2
+    assert f"[{expected_id}]" in note
+    other_id = "E2" if expected_id == "E1" else "E1"
+    assert f"[{other_id}]" not in note
+    assert "[E#]" not in note
+    assert result["outcome"] == "supported_answer"
+    assert result["message"] == f"重写后见 [{expected_id}]"
+
+
+def test_citation_retry_omits_example_when_budget_removed_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """工具预算删掉全部证据时，不得虚构编号或保留字面占位符示例。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    monkeypatch.setenv("AGENT_TOOL_RESULT_MAX_CHARS", "1")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "TP53"}),
+            _text_response("没有引用"),
+            _text_response("仍然没有引用"),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("TP53")
+
+    note = llm.calls[2]["messages"][-1]["content"]
+    assert "[E" not in note
+    assert result["outcome"] == "citation_invalid"
 
 
 def test_invalid_citation_after_retry_reports_and_keeps_evidence(monkeypatch):
@@ -722,6 +856,554 @@ def test_invalid_citation_after_retry_reports_and_keeps_evidence(monkeypatch):
     assert package["citations"] == []
     assert "file_path" not in package["evidence"][0]
     assert "chunk_id" not in package["evidence"][0]
+    assert package["claims"] == []
+
+
+def test_citation_retry_with_out_of_range_id_stays_invalid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """重写使用不存在的编号时仍返回 citation_invalid。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "TP53"}),
+            _text_response("没有引用"),
+            _text_response("错误引用 [E9]"),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("TP53")
+
+    assert "[E1]" in llm.calls[2]["messages"][-1]["content"]
+    assert "[E#]" not in llm.calls[2]["messages"][-1]["content"]
+    assert result["outcome"] == "citation_invalid"
+    assert "未通过引用校验" in result["message"]
+
+
+def test_discussion_final_answer_with_length_reports_incomplete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """同一条合法引用正文只因 finish_reason=length 就不能进入 supported_answer。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "TP53"}),
+            _text_response("结论尚未写完 [E1],", finish_reason="length"),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["status"] == "error"
+    assert result["outcome"] == "answer_incomplete"
+    assert "未完成" in result["message"] and "重试" in result["message"]
+    package = result["results"]["knowledge_evidence"]
+    assert package["outcome"] == "answer_incomplete"
+    assert package["evidence"][0]["evidence_id"] == "E1"
+    assert package["citations"] == []
+    assert package["claims"] == []
+    assert "file_path" not in package["evidence"][0]
+
+
+def test_discussion_citation_retry_with_length_reports_incomplete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """初答引用无效、重写虽含有效编号但明确截断时仍报告正文未完成。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "TP53"}),
+            _text_response("没有引用"),
+            _text_response("重写尚未写完 [E1],", finish_reason="length"),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["outcome"] == "answer_incomplete"
+    assert result["results"]["knowledge_evidence"]["citations"] == []
+    assert result["results"]["knowledge_evidence"]["evidence_count"] == 1
+
+
+def test_discussion_valid_citations_without_support_claims_are_insufficient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """无关召回即使正文编号合法，也不能绕过本轮论断支撑声明。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "冷门方法"}),
+            _text_response("这些片段不支持所问结论 [E1]。"),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["status"] == "success"
+    assert result["outcome"] == "insufficient_evidence"
+    assert "没有足以支撑回答的论断" in result["message"]
+    package = result["results"]["knowledge_evidence"]
+    assert package["evidence_count"] == 1
+    assert package["source_count"] == 1
+    assert package["citations"] == []
+    assert package["claims"] == []
+    assert "claims" not in result["message"]
+    assert len(llm.calls) == 2
+
+
+@pytest.mark.parametrize("body", ["这些片段与问题无关 [E1]。", "这些片段与问题无关。"])
+def test_discussion_explicit_empty_claims_is_insufficient_without_rewrite(
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+) -> None:
+    """显式 [] 主动表示无可用证据，不再发起引用重写。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "冷门方法"}),
+            _text_response(body + "\n```claims\n[]\n```"),
+        ]
+    )
+    search_result = {
+        **_evidence_result(),
+        "has_more": True,
+        "next_cursor": "cursor-1",
+        "coverage_message": "有界结果",
+    }
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": search_result}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["status"] == "success"
+    assert result["outcome"] == "insufficient_evidence"
+    assert len(llm.calls) == 2
+    package = result["results"]["knowledge_evidence"]
+    assert package["evidence_count"] == 1
+    assert package["source_count"] == 1
+    assert package["citations"] == []
+    assert package["claims"] == []
+    assert package["has_more"] is True
+    assert package["next_cursor"] == "cursor-1"
+    assert package["coverage_message"] == "有界结果"
+    assert "```claims" not in result["message"]
+
+
+def test_discussion_support_claim_requires_delivery_and_body_citation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """一个论断同时引用 E1/E2 时，正文只引 E1 就只能把 E1 记作支撑。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    search_result = {
+        "status": "success",
+        "type": "knowledge_evidence",
+        "evidence": [
+            {"evidence_id": "E1", "content": "证据一"},
+            {"evidence_id": "E2", "content": "证据二"},
+        ],
+        "sources": [{"source_id": "s1", "evidence_ids": ["E1", "E2"]}],
+        "evidence_count": 2,
+        "continue_tool_loop": True,
+    }
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response(
+                "支持结论 [E1]"
+                + '\n```claims\n[{"text": "结论", "evidence_ids": ["E1", "E2"]}]\n```'
+            ),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": search_result}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["outcome"] == "supported_answer"
+    assert result["message"] == "支持结论 [E1]"
+    package = result["results"]["knowledge_evidence"]
+    assert package["citations"] == ["E1"]
+    assert package["claims"] == [{"text": "结论", "evidence_ids": ["E1"]}]
+
+
+@pytest.mark.parametrize(
+    "claims_block",
+    [
+        '\n```claims\n{"text": "结论", "evidence_ids": ["E1"]}\n```',
+        '\n```claims\n[{"text": "结论", "evidence_ids": "E1"}]\n```',
+        '\n```claims\n[{"text": "", "evidence_ids": ["E1"]}]\n```',
+        '\n```claims\n[{"text": "结论", "evidence_ids": []}]\n```',
+        '\n```claims\n[{"text": "结论", "evidence_ids": ["E1"]}]\n```\n```claims\n[]\n```',
+    ],
+)
+def test_discussion_malformed_or_multiple_claims_are_insufficient(
+    monkeypatch: pytest.MonkeyPatch,
+    claims_block: str,
+) -> None:
+    """损坏、错误字段类型或多个 claims 围栏都不能被当作可用支撑。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response("未支撑结论 [E1]" + claims_block),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["status"] == "success"
+    assert result["outcome"] == "insufficient_evidence"
+    assert "```claims" not in result["message"]
+    assert result["results"]["knowledge_evidence"]["claims"] == []
+    assert result["results"]["knowledge_evidence"]["citations"] == []
+
+
+def test_discussion_unclosed_claims_cannot_support_or_leak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """坏围栏不缩短引用重写，第二块中的编号也不能成为正文引用。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    search_result = {
+        "status": "success",
+        "type": "knowledge_evidence",
+        "evidence": [
+            {"evidence_id": "E1", "content": "证据一"},
+            {"evidence_id": "E2", "content": "证据二"},
+        ],
+        "sources": [{"source_id": "s1", "evidence_ids": ["E1", "E2"]}],
+        "evidence_count": 2,
+        "continue_tool_loop": True,
+    }
+    content = (
+        "正文没有可见编号\n"
+        '```claims\n[{"text": "合法块", "evidence_ids": ["E2"]}]\n```\n'
+        '```claims\n[{"text": "损坏块", "evidence_ids": ["E1"]}]'
+    )
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response(content),
+            _text_response(
+                '重写仍无可见编号\n```claims\n[{"text": "损坏块", "evidence_ids": ["E1"]}]'
+            ),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": search_result}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert len(llm.calls) == 3
+    assert result["outcome"] == "citation_invalid"
+    assert "```claims" not in result["message"]
+    assert "[E1]" not in result["message"]
+    assert result["results"]["knowledge_evidence"]["claims"] == []
+    assert result["results"]["knowledge_evidence"]["citations"] == []
+
+
+def test_discussion_bad_citations_with_invalid_claims_retry_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """正文坏号与坏围栏同时出现时，仍按一次引用重写收口。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    malformed_block = '\n```claims\n[{"text": "首版", "evidence_ids": ["E1"]}]\n```\n```claims\n[]'
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response("首版坏号 [E9]" + malformed_block),
+            _text_response("重写坏号 [E9]"),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert len(llm.calls) == 3
+    assert result["outcome"] == "citation_invalid"
+    assert result["results"]["knowledge_evidence"]["claims"] == []
+    assert result["results"]["knowledge_evidence"]["citations"] == []
+
+
+def test_discussion_inline_claims_marker_is_not_a_valid_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """行内代码标记不能让讨论回答取得支撑合同。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response(
+                '未支撑结论 [E1] ```claims\n[{"text": "结论", "evidence_ids": ["E1"]}]\n```'
+            ),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["outcome"] == "insufficient_evidence"
+    assert "```claims" not in result["message"]
+    assert result["results"]["knowledge_evidence"]["claims"] == []
+    assert result["results"]["knowledge_evidence"]["citations"] == []
+
+
+def test_discussion_claims_example_inside_outer_fence_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """四反引号代码块中展示的 claims 示例不参与真实末尾围栏判定。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    content = "````markdown\n```claims\n[]\n```\n````\n\n结论 [E1]" + _claims_block(
+        "E1", text="结论"
+    )
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response(content),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["outcome"] == "supported_answer"
+    assert result["message"].startswith("````markdown")
+    assert "```claims\n[]" in result["message"]
+    assert result["results"]["knowledge_evidence"]["claims"] == [
+        {"text": "结论", "evidence_ids": ["E1"]}
+    ]
+
+
+def test_discussion_inline_claims_literal_does_not_hide_trailing_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """正文中的字面 claims 标记不干扰真正的末尾围栏。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    content = "结论 [E1]，字面标记是 ```claims。" + _claims_block("E1", text="结论")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response(content),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["outcome"] == "supported_answer"
+    assert result["message"] == "结论 [E1]，字面标记是 ```claims。"
+    assert result["results"]["knowledge_evidence"]["claims"] == [
+        {"text": "结论", "evidence_ids": ["E1"]}
+    ]
+
+
+def test_discussion_reference_definition_title_is_not_a_visible_citation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """链接定义标题中的 E 编号不渲染为正文，不能支撑论断。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    hidden_reference = '[refs]: https://example.com "background [E1]"'
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response(
+                hidden_reference + "\n\n正文没有可见编号" + _claims_block("E1", text="结论")
+            ),
+            _text_response(
+                hidden_reference + "\n\n重写仍无可见编号" + _claims_block("E1", text="结论")
+            ),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert len(llm.calls) == 2
+    assert result["outcome"] == "insufficient_evidence"
+    assert result["results"]["knowledge_evidence"]["claims"] == []
+    assert result["results"]["knowledge_evidence"]["citations"] == []
+
+
+def test_discussion_explicit_evidence_link_label_is_visible_citation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """显式证据链接的可见标签可支撑对应讨论论断。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    content = "检索支持该结论 [E1](#evidence-9-E1)." + _claims_block("E1", text="检索支持该结论")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response(content),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["outcome"] == "supported_answer"
+    assert result["message"] == "检索支持该结论 [E1](#evidence-9-E1)."
+    assert result["results"]["knowledge_evidence"]["claims"] == [
+        {"text": "检索支持该结论", "evidence_ids": ["E1"]}
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "[E\n\n1]",
+        "[E\n1]",
+        "[E  \n1]",
+        "[E![x](https://example.com/x.png)1]",
+    ],
+)
+def test_visible_citation_ids_do_not_join_through_inline_boundaries(body: str) -> None:
+    """段落、软硬换行和图片不能把分隔字符拼成一个可见 E 编号。"""
+    from src.control.agent_runtime import AgentRuntime
+
+    content = body + '\n\n[refs]: https://example.com "[E1]"'
+
+    assert AgentRuntime._visible_citation_ids(content) == set()
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\r", "\n"])
+def test_discussion_claims_line_mapping_does_not_split_u2028(
+    monkeypatch: pytest.MonkeyPatch,
+    newline: str,
+) -> None:
+    """U+2028 不是 CommonMark 换行，不能错位末尾 claims 围栏。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    claims = json.dumps([{"text": "结论", "evidence_ids": ["E1"]}], ensure_ascii=False)
+    content = "结论 [E1]\u2028解释" + f"{newline}```claims{newline}{claims}{newline}```"
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response(content),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["outcome"] == "supported_answer"
+    assert result["results"]["knowledge_evidence"]["claims"] == [
+        {"text": "结论", "evidence_ids": ["E1"]}
+    ]
+
+
+def test_discussion_claim_for_budget_omitted_tool_payload_is_insufficient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """trace 保留 E2，但实际回灌工具 JSON 已裁掉 E2 时不能据此支撑。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    monkeypatch.setenv("AGENT_TOOL_RESULT_MAX_CHARS", "1000")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "q1"}),
+            _tool_call_response("search_knowledge", {"query": "q2"}),
+            _text_response("没有编号"),
+            _text_response("被裁证据结论 [E2]" + _claims_block("E2")),
+        ]
+    )
+    results = [
+        _evidence_result(content="短证据"),
+        _evidence_result(evidence_id="E2", chunk_id="c2", content="x" * 5000),
+    ]
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": results}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert result["outcome"] == "insufficient_evidence"
+    assert result["results"]["knowledge_evidence"]["evidence_count"] == 2
+    assert result["results"]["knowledge_evidence"]["claims"] == []
+    assert result["results"]["knowledge_evidence"]["citations"] == []
+
+
+def test_discussion_retry_explicit_empty_claims_is_insufficient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """重写才显式写 [] 时，即使仍无编号也必须收口证据不足而非引用错误。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response("没有编号"),
+            _text_response("仍无编号\n```claims\n[]\n```"),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert len(llm.calls) == 3
+    assert result["status"] == "success"
+    assert result["outcome"] == "insufficient_evidence"
+    assert "没有足以支撑回答的论断" in result["message"]
+    assert result["results"]["knowledge_evidence"]["citations"] == []
+    assert result["results"]["knowledge_evidence"]["claims"] == []
+
+
+def test_discussion_retry_allows_explicit_no_support_without_forced_citation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """历史式字面占位重写可显式声明无支撑，不受强制引用提示误导。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response("没有可用证据 [E#]"),
+            _text_response("检索材料仅覆盖无关定义，不能回答该问题\n```claims\n[]\n```"),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert len(llm.calls) == 3
+    coverage_rule = "描述召回或解释其无关不是对用户问题的回答"
+    system_note = llm.calls[0]["messages"][0]["content"]
+    assert "[E#] 只是格式说明" in system_note
+    assert coverage_rule in system_note
+    retry_note = llm.calls[2]["messages"][-1]["content"]
+    assert "claims JSON 围栏写 []，无需引用" in retry_note
+    assert coverage_rule in retry_note
+    assert "至少引用一条" not in retry_note
+    assert "有证据支撑时可以使用实际编号，例如 [E1]" in retry_note
+    assert result["outcome"] == "insufficient_evidence"
+    assert result["results"]["knowledge_evidence"]["citations"] == []
+    assert result["results"]["knowledge_evidence"]["claims"] == []
+
+
+@pytest.mark.parametrize(
+    ("retried", "expected_outcome"),
+    [
+        ("仍然没有引用", "citation_invalid"),
+        ("错误引用 [E9]", "citation_invalid"),
+        ("有编号但无支撑论断 [E1]", "insufficient_evidence"),
+    ],
+)
+def test_discussion_retry_uses_same_citation_and_claim_contract(
+    monkeypatch: pytest.MonkeyPatch,
+    retried: str,
+    expected_outcome: str,
+) -> None:
+    """重写仍须先过编号，再过论断支撑，不能只修其中一层。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "设计"}),
+            _text_response("初答没有编号"),
+            _text_response(retried),
+        ]
+    )
+    runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("讨论方法", discussion=True)
+
+    assert len(llm.calls) == 3
+    assert result["outcome"] == expected_outcome
+    package = result["results"]["knowledge_evidence"]
+    assert package["citations"] == []
     assert package["claims"] == []
 
 
@@ -908,8 +1590,8 @@ def test_discussion_blocks_execution_tools(monkeypatch):
                 "run_analysis",
                 {"analysis_type": "differential_expression", "question": "做差异"},
             ),
-            _text_response("只读讨论回答 [E1]"),
-            _text_response("只读讨论回答 [E1]"),
+            _text_response("只读讨论回答 [E1]" + _claims_block("E1")),
+            _text_response("只读讨论回答 [E1]" + _claims_block("E1")),
         ]
     )
     runtime, wm = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
@@ -1012,7 +1694,7 @@ def test_discussion_remote_search_redacts_query(monkeypatch):
                 "search_knowledge",
                 {"query": "D:/data/sample_07.csv 的 pseudobulk 方法"},
             ),
-            _text_response("基于 [E1] 的方法讨论"),
+            _text_response("基于 [E1] 的方法讨论" + _claims_block("E1")),
         ]
     )
     wm = FakeWM(
@@ -1048,8 +1730,8 @@ def test_discussion_without_tool_call_auto_searches(monkeypatch):
 
     llm = FakeLLM(
         [
-            _text_response("基于 [E1] 的方法讨论"),
-            _text_response("基于 [E1] 的方法讨论"),
+            _text_response("基于 [E1] 的方法讨论" + _claims_block("E1")),
+            _text_response("基于 [E1] 的方法讨论" + _claims_block("E1")),
         ]
     )
     runtime, _ = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
@@ -1059,6 +1741,96 @@ def test_discussion_without_tool_call_auto_searches(monkeypatch):
     assert runtime.workflow_manager.calls[0][0] == "search_knowledge"
     assert len(llm.calls) == 2
     assert result["message"] == "基于 [E1] 的方法讨论"
+
+
+def test_discussion_exact_comparison_signal_returns_fixed_question_without_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """检索前收到应用约定的完整信号时，直接显示固定追问。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    signal = "[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]"
+    question = (
+        "请先明确比较目标：你是想找细胞亚群的簇 marker，还是比较同一细胞类型在不同条件下的表达？"
+    )
+    llm = FakeLLM([_text_response(signal, finish_reason="stop")])
+    runtime, wm = _make_runtime(llm)
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True)
+
+    assert wm.calls == []
+    assert len(llm.calls) == 1
+    assert result == {
+        "status": "success",
+        "type": "general_response",
+        "message": question,
+    }
+
+
+@pytest.mark.parametrize(
+    ("content", "finish_reason"),
+    [
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]\n额外文字", "stop"),
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]", "length"),
+        ("[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]", "tool_calls"),
+    ],
+)
+def test_discussion_nonexact_or_truncated_signal_keeps_automatic_search(
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    finish_reason: str,
+) -> None:
+    """额外正文、显式截断或异常结束原因都不能绕过检索门禁。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    llm = FakeLLM(
+        [
+            _text_response(content, finish_reason=finish_reason),
+            _text_response("基于 [E1] 的方法讨论" + _claims_block("E1")),
+        ]
+    )
+    runtime, wm = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True)
+
+    assert [call[0] for call in wm.calls] == ["search_knowledge"]
+    assert result["outcome"] == "supported_answer"
+    assert result["message"] == "基于 [E1] 的方法讨论"
+
+
+def test_plain_chat_does_not_interpret_comparison_signal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """控制信号只在只读方法讨论中处理，普通对话原样返回模型正文。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    signal = "[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]"
+    llm = FakeLLM([_text_response(signal, finish_reason="stop")])
+    runtime, wm = _make_runtime(llm)
+
+    result = runtime.execute("解释这个标记", discussion=False)
+
+    assert wm.calls == []
+    assert result["message"] == signal
+
+
+def test_discussion_signal_after_search_keeps_evidence_and_citation_gates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """已经发生检索后，即使正文是信号也必须走原有证据与引用收口。"""
+    monkeypatch.setenv("AGENT_KNOWLEDGE_TOOL", "search")
+    signal = "[[CELLSPATIO_COMPARISON_GOAL_CLARIFICATION]]"
+    llm = FakeLLM(
+        [
+            _tool_call_response("search_knowledge", {"query": "比较方法"}),
+            _text_response(signal, finish_reason="stop"),
+            _text_response("仍未引用"),
+        ]
+    )
+    runtime, wm = _make_runtime(llm, FakeWM({"search_knowledge": _evidence_result()}))
+
+    result = runtime.execute("这两组细胞怎么比较", discussion=True)
+
+    assert [call[0] for call in wm.calls] == ["search_knowledge"]
+    assert result["outcome"] == "citation_invalid"
+    assert result["message"] != signal
 
 
 def test_remote_without_url_or_token_reports_unconfigured(monkeypatch):

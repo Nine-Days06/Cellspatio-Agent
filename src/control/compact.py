@@ -25,6 +25,8 @@ TOOL_OUTPUT_MAX_CHARS = 2_000
 TRUNCATION_NOTE = "\n…（已截断）"
 LEGACY_EVIDENCE_LISTING_MARKER = "\n\n**已检索到的证据**\n"
 LEGACY_SOURCE_MARKER = "\n\n**来源**\n"
+# 带所选簇引用的答复可能复述聚合摘要；上游历史只留一条无内容占位。
+SELECTED_CLUSTER_PLACEHOLDER = "（本轮回答引用了所选簇资料，正文、论断与来源仅保存在本地记录中。）"
 
 
 def estimate_tokens(text: str) -> int:
@@ -36,8 +38,16 @@ def prepare_history(messages: list[dict]) -> list[dict]:
     """裁剪超长内容并剥离知识证据原文，只给后续轮次留正文与显式论断。"""
     prepared = []
     for msg in messages:
-        content = str(msg.get("content") or "")
         results = msg.get("results")
+        if (
+            msg.get("role") == "assistant"
+            and isinstance(results, dict)
+            and "selected_cluster" in results
+        ):
+            # 保留消息位置与摘要 offset，但不把可能复述摘要的正文/论断带进下一轮。
+            prepared.append({**msg, "content": SELECTED_CLUSTER_PLACEHOLDER, "results": None})
+            continue
+        content = str(msg.get("content") or "")
         if msg.get("role") == "assistant":
             content = _strip_legacy_evidence(content)
         if isinstance(results, dict):

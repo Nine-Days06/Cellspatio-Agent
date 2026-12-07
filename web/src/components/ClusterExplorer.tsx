@@ -2,16 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   fetchClusterCandidates,
   fetchClusterAnnotations,
+  fetchKnowledgeSettings,
   fetchMarkers,
   fetchProjectRunArtifact,
   fetchProjectRunUmap,
+  previewSelectedCluster,
   recordClusterAnnotation,
 } from '@/lib/api'
 import { MarkerTable } from '@/components/MarkerReview'
 import type { MarkerSource } from '@/components/MarkerReview'
+import { SelectedClusterPreview } from '@/components/SelectedClusterPreview'
+import { navigate } from '@/lib/navigation'
+import { stageClusterPreview } from '@/lib/selectedClusterHandoff'
 import type {
   ClusterAnnotation,
   ClusterCandidates,
+  ClusterFocus,
+  ClusterPreview,
   MarkerState,
   ProjectRunUmap,
   RunAttempt,
@@ -71,6 +78,19 @@ function useUmap(projectId: string, sessionId: string, runId: string, attemptId:
 
 const COLORS = ['#2563eb', '#db2777', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#dc2626', '#65a30d']
 
+interface PlotlyApi {
+  newPlot: (
+    root: HTMLElement,
+    data: unknown[],
+    layout?: Record<string, unknown>,
+    config?: Record<string, unknown>,
+  ) => Promise<HTMLElement & {
+    on: (event: string, handler: (event: { points?: { customdata?: unknown }[] }) => void) => void
+  }>
+  react: (root: HTMLElement, data: unknown[], layout?: Record<string, unknown>) => Promise<unknown>
+  purge: (root: HTMLElement) => void
+}
+
 function UmapPlot({
   data,
   selected,
@@ -83,10 +103,8 @@ function UmapPlot({
   onError: () => void
 }) {
   const host = useRef<HTMLDivElement>(null)
-  const plot = useRef<{ on: (event: string, handler: (event: { points?: { customdata?: unknown }[] }) => void) => void; purge: () => void } | null>(null)
-  const plotly = useRef<{
-    react: (root: HTMLElement, data: unknown[], layout?: Record<string, unknown>) => Promise<unknown>
-  } | null>(null)
+  const plot = useRef<{ on: (event: string, handler: (event: { points?: { customdata?: unknown }[] }) => void) => void } | null>(null)
+  const plotly = useRef<PlotlyApi | null>(null)
   const selectRef = useRef(onSelect)
   const errorRef = useRef(onError)
   const tracesRef = useRef<unknown[]>([])
@@ -127,12 +145,15 @@ function UmapPlot({
   tracesRef.current = traces
 
   useEffect(() => {
+    const current = host.current
+    if (!current) return
+    const container: HTMLDivElement = current
     let cancelled = false
     async function draw() {
-      const Plotly = (await import('plotly.js-dist-min')).default
-      if (cancelled || !host.current) return
+      const Plotly = (await import('plotly.js-dist-min')).default as unknown as PlotlyApi
+      if (cancelled) return
       const element = await Plotly.newPlot(
-        host.current,
+        container,
         tracesRef.current,
         {
           margin: { t: 8, r: 8, b: 8, l: 8 },
@@ -144,7 +165,7 @@ function UmapPlot({
         { responsive: true, displaylogo: false },
       )
       if (cancelled) {
-        element.purge()
+        Plotly.purge(element)
         return
       }
       plotly.current = Plotly
@@ -159,7 +180,7 @@ function UmapPlot({
     })
     return () => {
       cancelled = true
-      plot.current?.purge()
+      plotly.current?.purge(container)
       plot.current = null
       plotly.current = null
     }
@@ -552,34 +573,96 @@ function MarkerPanel({
   clusterId,
   clusterAttempt,
   running,
+  focusedMarkerAttemptId = null,
+  onClearFocus,
+  onReference,
 }: {
   source: MarkerSource
   projectId: string
   clusterId: string
   clusterAttempt: RunAttempt
   running: boolean
+  focusedMarkerAttemptId?: string | null
+  onClearFocus?: () => void
+  onReference: (preview: ClusterPreview, retrievalBackend: string | null) => void
 }) {
   const [state, setState] = useState<MarkerState | null>(null)
   const [error, setError] = useState('')
   const [attemptId, setAttemptId] = useState<string | null>(null)
+  const [focusMissing, setFocusMissing] = useState(false)
+  const [preview, setPreview] = useState<ClusterPreview | null>(null)
+  const [retrievalBackend, setRetrievalBackend] = useState<string | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [previewError, setPreviewError] = useState('')
+  const previewRequest = useRef(0)
   useEffect(() => {
     let ignore = false
+    previewRequest.current += 1
     setState(null)
     setError('')
     setAttemptId(null)
+    setFocusMissing(false)
+    setPreview(null)
+    setPreviewError('')
     fetchMarkers(source)
       .then((next) => {
         if (ignore) return
         setState(next)
-        setAttemptId(next.attempts.at(-1)?.attempt_id ?? null)
+        const focused = focusedMarkerAttemptId
+          ? next.attempts.find((item) => item.attempt_id === focusedMarkerAttemptId)
+          : undefined
+        setFocusMissing(Boolean(focusedMarkerAttemptId) && !focused)
+        setAttemptId(
+          focused
+            ? focused.attempt_id
+            : focusedMarkerAttemptId
+              ? null
+              : (next.attempts.at(-1)?.attempt_id ?? null),
+        )
       })
       .catch((err: Error) => {
         if (!ignore) setError(err.message)
       })
     return () => {
       ignore = true
+      previewRequest.current += 1
     }
-  }, [source.sessionId, source.runId, source.filterAttemptId, source.pcaAttemptId, source.clusterAttemptId])
+  }, [
+    source.sessionId,
+    source.runId,
+    source.filterAttemptId,
+    source.pcaAttemptId,
+    source.clusterAttemptId,
+    focusedMarkerAttemptId,
+  ])
+
+  async function handlePreview(markerAttemptId: string): Promise<void> {
+    const request = ++previewRequest.current
+    setPreviewing(true)
+    setPreviewError('')
+    setPreview(null)
+    try {
+      const [value, settings] = await Promise.all([
+        previewSelectedCluster(
+          projectId,
+          source.sessionId,
+          source.runId,
+          source.clusterAttemptId,
+          markerAttemptId,
+          clusterId,
+        ),
+        fetchKnowledgeSettings().catch(() => null),
+      ])
+      if (request !== previewRequest.current) return
+      setPreview(value)
+      setRetrievalBackend(settings?.backend ?? null)
+    } catch (err) {
+      if (request !== previewRequest.current) return
+      setPreviewError(err instanceof Error ? err.message : '预览失败')
+    } finally {
+      if (request === previewRequest.current) setPreviewing(false)
+    }
+  }
 
   if (error) return <p role="alert" className="text-xs text-[color:var(--review)]">{error}</p>
   if (!state) return <p className="text-xs text-muted-foreground">读取 marker 状态…</p>
@@ -629,7 +712,14 @@ function MarkerPanel({
                 key={item.attempt_id}
                 type="button"
                 aria-pressed={item.attempt_id === attemptId}
-                onClick={() => setAttemptId(item.attempt_id)}
+                onClick={() => {
+                  previewRequest.current += 1
+                  setAttemptId(item.attempt_id)
+                  setPreview(null)
+                  setPreviewing(false)
+                  setPreviewError('')
+                  onClearFocus?.()
+                }}
                 className={cn(
                   'rounded border border-border px-2 py-1 text-[11px] hover:bg-muted',
                   item.attempt_id === attemptId && 'bg-accent',
@@ -639,6 +729,11 @@ function MarkerPanel({
               </button>
             ))}
           </div>
+          {focusMissing ? (
+            <p role="alert" className="text-xs text-[color:var(--review)]">
+              原引用的 marker 尝试已缺失，无法核对；未自动改用其他尝试。
+            </p>
+          ) : null}
           {selected ? (
             <>
               <ReviewRow
@@ -659,13 +754,39 @@ function MarkerPanel({
                     clusterId={clusterId}
                   />
                   {markerDecision === 'accepted' ? (
-                    <AcceptedCandidate
-                      key={`${selected.attempt_id}:${clusterId}`}
-                      projectId={projectId}
-                      source={source}
-                      markerAttemptId={selected.attempt_id}
-                      clusterId={clusterId}
-                    />
+                    <>
+                      <AcceptedCandidate
+                        key={`${selected.attempt_id}:${clusterId}`}
+                        projectId={projectId}
+                        source={source}
+                        markerAttemptId={selected.attempt_id}
+                        clusterId={clusterId}
+                      />
+                      <button
+                        type="button"
+                        disabled={previewing}
+                        onClick={() => void handlePreview(selected.attempt_id)}
+                        className="min-h-11 rounded-lg border border-border px-3 py-2 text-xs hover:bg-muted disabled:opacity-50"
+                      >
+                        {previewing ? '生成预览…' : '预览并引用到方法讨论'}
+                      </button>
+                      {previewError ? (
+                        <p role="alert" className="text-xs text-destructive">
+                          {previewError}
+                        </p>
+                      ) : null}
+                      {preview ? (
+                        <SelectedClusterPreview
+                          preview={preview}
+                          retrievalBackend={retrievalBackend}
+                          onConfirm={() => {
+                            onReference(preview, retrievalBackend)
+                            setPreview(null)
+                          }}
+                          onCancel={() => setPreview(null)}
+                        />
+                      ) : null}
+                    </>
                   ) : null}
                 </>
               ) : selected.invalidated_reason ? (
@@ -691,30 +812,64 @@ export function ClusterExplorer({
   sessionId,
   runId,
   attempts,
+  focus = null,
+  onClearFocus,
 }: {
   projectId: string
   sessionId: string
   runId: string
   attempts: RunAttempt[]
+  focus?: ClusterFocus | null
+  onClearFocus?: () => void
 }) {
   const completed = attempts.filter((item) => item.status === 'completed' && item.attempt_id)
   const [picked, setPicked] = useState<{ attemptId: string | null; cluster: string | null }>({
-    attemptId: null,
-    cluster: null,
+    attemptId: focus?.cluster_attempt_id ?? null,
+    cluster: focus?.cluster_id ?? null,
   })
   const [failure, setFailure] = useState<{ attemptId: string | null; failed: boolean }>({
     attemptId: null,
     failed: false,
   })
-  const attemptId = completed.some((item) => item.attempt_id === picked.attemptId)
-    ? picked.attemptId
-    : (completed.at(-1)?.attempt_id ?? null)
+  useEffect(() => {
+    if (!focus) return
+    setPicked({ attemptId: focus.cluster_attempt_id, cluster: focus.cluster_id })
+    setFailure({ attemptId: null, failed: false })
+  }, [focus?.cluster_attempt_id, focus?.cluster_id])
+  const focusAttempt = focus
+    ? completed.find((item) => item.attempt_id === focus.cluster_attempt_id)
+    : null
+  const focusMissing = Boolean(focus) && !focusAttempt
+  const attemptId = focusMissing
+    ? null
+    : completed.some((item) => item.attempt_id === picked.attemptId)
+      ? picked.attemptId
+      : (completed.at(-1)?.attempt_id ?? null)
   const selected = picked.attemptId === attemptId ? picked.cluster : null
   const plotFailed = failure.attemptId === attemptId && failure.failed
   const umap = useUmap(projectId, sessionId, runId, attemptId)
   const attempt = completed.find((item) => item.attempt_id === attemptId) ?? null
   const select = (cluster: string | null) => setPicked({ attemptId, cluster })
   const running = stageActivity({ attempts, executing: false }).running
+
+  if (focusMissing) {
+    return (
+      <div className="space-y-2 border-t border-border pt-2">
+        <p role="alert" className="text-xs text-[color:var(--review)]">
+          原引用的聚类尝试 {focus?.cluster_attempt_id.slice(0, 8)} 已缺失或不可用；没有自动改用其他尝试。
+        </p>
+        {onClearFocus ? (
+          <button
+            type="button"
+            onClick={onClearFocus}
+            className="min-h-11 rounded-lg border border-border px-3 py-2 text-xs hover:bg-muted"
+          >
+            查看本运行其他尝试
+          </button>
+        ) : null}
+      </div>
+    )
+  }
 
   if (completed.length === 0) {
     const statuses = attempts.length
@@ -728,7 +883,15 @@ export function ClusterExplorer({
   }
 
   const data = umap.phase === 'ready' ? umap.data : null
-  const size = data?.cluster_sizes?.find((row) => row.cluster_id === selected) ?? null
+  const usableSizes = (data?.cluster_sizes ?? []).filter((row) =>
+    Number.isFinite(Number(row.cells)),
+  )
+  const size = usableSizes.find((row) => String(row.cluster_id) === String(selected)) ?? null
+  const focusSize =
+    usableSizes.find((row) => String(row.cluster_id) === String(focus?.cluster_id)) ?? null
+  const focusClusterMissing =
+    Boolean(focus && data && focus.cluster_attempt_id === attemptId) &&
+    (!focusSize || Number(focusSize.cells) <= 0)
   const source: MarkerSource | null =
     data?.filter_attempt_id && data.pca_attempt_id
       ? {
@@ -751,6 +914,7 @@ export function ClusterExplorer({
             onChange={(event) => {
               setPicked({ attemptId: event.target.value, cluster: null })
               setFailure({ attemptId: event.target.value, failed: false })
+              onClearFocus?.()
             }}
             className="h-7 rounded border border-border bg-background px-1 text-xs text-foreground"
           >
@@ -762,7 +926,14 @@ export function ClusterExplorer({
           </select>
         </label>
         {selected ? (
-          <button type="button" className="rounded border border-border px-2 py-0.5 hover:bg-muted" onClick={() => select(null)}>
+          <button
+            type="button"
+            className="rounded border border-border px-2 py-0.5 hover:bg-muted"
+            onClick={() => {
+              select(null)
+              onClearFocus?.()
+            }}
+          >
             清除选择
           </button>
         ) : null}
@@ -804,19 +975,22 @@ export function ClusterExplorer({
               ) : (
                 <UmapPlot
                   data={data}
-                  selected={selected}
+                  selected={focusClusterMissing ? null : selected}
                   onSelect={select}
                   onError={() => setFailure({ attemptId, failed: true })}
                 />
               )}
               <div role="group" aria-label="簇列表" className="flex flex-wrap gap-1">
-                {(data.cluster_sizes ?? []).map((row) => (
+                {usableSizes.map((row) => (
                   <button
                     key={row.cluster_id}
                     type="button"
                     aria-label={`簇 ${row.cluster_id}，${row.cells} 细胞`}
                     aria-pressed={selected === row.cluster_id}
-                    onClick={() => select(selected === row.cluster_id ? null : row.cluster_id)}
+                    onClick={() => {
+                      select(selected === row.cluster_id ? null : row.cluster_id)
+                      onClearFocus?.()
+                    }}
                     className={cn(
                       'rounded border border-border px-2 py-1 text-[11px] hover:bg-muted',
                       selected === row.cluster_id && 'bg-accent',
@@ -826,18 +1000,47 @@ export function ClusterExplorer({
                   </button>
                 ))}
               </div>
-              <p role="status" aria-label="选择摘要" className="text-xs">
-                {selected
-                  ? `已选簇 ${selected} · ${size?.cells ?? '未记录'} 细胞 · 占比 ${size ? percent(size.proportion) : '未记录'}`
-                  : `全图 · ${data.cells ?? '未记录'} 细胞 · ${data.clusters ?? '未记录'} 簇`}
-              </p>
-              {selected && source && attempt ? (
+              {focusClusterMissing ? (
+                <div className="space-y-2">
+                  <p role="alert" className="text-xs text-[color:var(--review)]">
+                    原引用的簇 {focus?.cluster_id} 已缺失或无法核对；保留原尝试与簇身份，未自动改用其他簇。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      select(null)
+                      onClearFocus?.()
+                    }}
+                    className="min-h-11 rounded-lg border border-border px-3 py-2 text-xs hover:bg-muted"
+                  >
+                    清除原引用定位
+                  </button>
+                </div>
+              ) : (
+                <p role="status" aria-label="选择摘要" className="text-xs">
+                  {selected
+                    ? `已选簇 ${selected} · ${size?.cells ?? '未记录'} 细胞 · 占比 ${size ? percent(size.proportion) : '未记录'}`
+                    : `全图 · ${data.cells ?? '未记录'} 细胞 · ${data.clusters ?? '未记录'} 簇`}
+                </p>
+              )}
+              {selected && source && attempt && !focusClusterMissing ? (
                 <MarkerPanel
+                  key={`${attempt.attempt_id}:${selected}`}
                   source={source}
                   projectId={projectId}
                   clusterId={selected}
                   clusterAttempt={attempt}
                   running={running}
+                  focusedMarkerAttemptId={
+                    focus && focus.cluster_attempt_id === attempt.attempt_id
+                      ? focus.marker_attempt_id
+                      : null
+                  }
+                  onClearFocus={onClearFocus}
+                  onReference={(preview, retrievalBackend) => {
+                    stageClusterPreview(preview.identity.session_id, preview, retrievalBackend)
+                    navigate('/workspace', `session=${encodeURIComponent(preview.identity.session_id)}`)
+                  }}
                 />
               ) : null}
             </>

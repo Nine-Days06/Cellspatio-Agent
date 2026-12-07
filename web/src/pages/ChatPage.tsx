@@ -15,6 +15,7 @@ import { ArrowUp, BookOpen, LogOut, Square } from 'lucide-react'
 import { APP_VERSION, StatusBar } from '@/components/AppChrome'
 import { ComposerModelPicker } from '@/components/ComposerModelPicker'
 import { ResearchContextPicker } from '@/components/ResearchContextPicker'
+import { SelectedClusterAttachment } from '@/components/SelectedClusterPreview'
 import { StageSpine } from '@/components/StageSpine'
 import { Splitter } from '@/components/Splitter'
 import { DropOverlay } from '@/components/DropOverlay'
@@ -42,7 +43,17 @@ import {
 } from '@/lib/api'
 import { navigate } from '@/lib/navigation'
 import { isDesktop } from '@/lib/host'
-import type { StatusSnapshot } from '@/lib/types'
+import { clusterSelectionFromPreview } from '@/lib/selectedCluster'
+import {
+  clearClusterPreview,
+  pendingClusterPreviewSession,
+  takeClusterPreview,
+} from '@/lib/selectedClusterHandoff'
+import type {
+  ClusterContextSelection,
+  ClusterPreview,
+  StatusSnapshot,
+} from '@/lib/types'
 import { pickResumeSession, readLastSession, rememberSession } from '@/lib/resume'
 import { useLastError } from '@/lib/errorLog'
 import { confirmReducer, initialConfirmState, scriptStatusForAction } from '@/lib/confirmState'
@@ -102,6 +113,14 @@ export function ChatPage() {
   const [researchPreview, setResearchPreview] = useState<ResearchContextPreview | null>(null)
   const [researchHasSelection, setResearchHasSelection] = useState(false)
   const [researchPickerKey, setResearchPickerKey] = useState(0)
+  /** 从运行详情装入的待发单簇资料；发送一次后清空。 */
+  const [clusterPreview, setClusterPreview] = useState<ClusterPreview | null>(null)
+  const [clusterRetrieval, setClusterRetrieval] = useState<string | null>(null)
+  const lastSentClusterRef = useRef<ClusterContextSelection | null>(null)
+  const clusterSessionRef = useRef<string | null>(null)
+  const clusterAttachedRef = useRef(false)
+  const restoreTargetRef = useRef<string | null>(null)
+  const initialSelectionSettledRef = useRef(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     const field = inputRef.current
@@ -280,8 +299,10 @@ export function ChatPage() {
     if (autoSelectedRef.current) return
     // 项目未返回前无法判断哪些会话属于归档项目，等下一次 effect
     if (!projectsQuery.data) return
+    // sessions 尚未返回时不能把空列表当成「没有会话」提前清掉运行入口的暂存。
+    if (!sessionsQuery.data) return
     const archived = collectArchivedProjectIds(projectsQuery.data.projects)
-    const all = sessionsQuery.data?.sessions ?? []
+    const all = sessionsQuery.data.sessions
     const params = new URLSearchParams(window.location.search)
     const requestedSession = params.get('session')
     const requestedProject = params.get('project')
@@ -295,12 +316,17 @@ export function ChatPage() {
       (requested && isActiveSession(requested, archived) ? requested : null) ??
       (saved && isActiveSession(saved, archived) ? saved : null) ??
       all.find((session) => isActiveSession(session, archived))
+    initialSelectionSettledRef.current = true
     if (requestedSession || requestedProject) {
       window.history.replaceState({}, '', '/workspace')
     }
     if (!first) return
     autoSelectedRef.current = true
-    if (!useChatStore.getState().sessionId) setSession(first.id, [])
+    restoreTargetRef.current = first.id
+    const active = useChatStore.getState().sessionId
+    if (!active || ((requestedSession || requestedProject) && active !== first.id)) {
+      setSession(first.id, [])
+    }
   }, [sessionsQuery.data, projectsQuery.data, setSession])
 
   // 桌面端记住最后打开的会话，供下次启动直接续上。
@@ -318,6 +344,49 @@ export function ChatPage() {
     setInspectorOpen(false)
     setDiscussionMode(false)
     lastSentDiscussionRef.current = false
+  }, [sessionId])
+
+  useEffect(() => {
+    if (!sessionId) {
+      clusterSessionRef.current = null
+      clusterAttachedRef.current = false
+      setClusterPreview(null)
+      setClusterRetrieval(null)
+      lastSentClusterRef.current = null
+      if (initialSelectionSettledRef.current) clearClusterPreview()
+      return
+    }
+    // StrictMode 会在同一会话重跑 effect：同会话已处理过就不再清空刚装入的附件。
+    if (clusterSessionRef.current === sessionId) {
+      // StrictMode 的第二次 setup 会先被上面的通用会话复位关掉讨论模式。
+      if (clusterAttachedRef.current) {
+        setDiscussionMode(true)
+        lastSentDiscussionRef.current = true
+      }
+      return
+    }
+    clusterSessionRef.current = sessionId
+    clusterAttachedRef.current = false
+    setClusterPreview(null)
+    setClusterRetrieval(null)
+    lastSentClusterRef.current = null
+    const staged = takeClusterPreview(sessionId)
+    if (staged) {
+      clusterAttachedRef.current = true
+      setClusterPreview(staged.preview)
+      setClusterRetrieval(staged.retrievalBackend)
+      setDiscussionMode(true)
+      lastSentDiscussionRef.current = true
+      return
+    }
+    const pendingSession = pendingClusterPreviewSession()
+    if (
+      pendingSession &&
+      initialSelectionSettledRef.current &&
+      pendingSession !== restoreTargetRef.current
+    ) {
+      clearClusterPreview()
+    }
   }, [sessionId])
 
   useEffect(() => {
@@ -465,6 +534,8 @@ export function ChatPage() {
         creatingSessionRef.current = false
       }
     }
+    const sentPrompt = prompt
+    const clusterSelection = clusterPreview ? clusterSelectionFromPreview(clusterPreview) : undefined
     setInput('')
     dispatchConfirm({ type: 'reset' })
     const selection = researchPreview
@@ -477,8 +548,22 @@ export function ChatPage() {
     setResearchPreview(null)
     setResearchHasSelection(false)
     setResearchPickerKey((key) => key + 1)
-    lastSentDiscussionRef.current = discussionMode
-    void send(prompt, selection, undefined, discussionMode)
+    clusterAttachedRef.current = false
+    setClusterPreview(null)
+    setClusterRetrieval(null)
+    const useDiscussion = discussionMode || clusterSelection !== undefined
+    lastSentDiscussionRef.current = useDiscussion
+    lastSentClusterRef.current = clusterSelection ?? null
+    await send(prompt, selection, undefined, useDiscussion, clusterSelection)
+    const notice = useChatStore.getState().notice
+    if (clusterSelection && notice?.code === 'cluster-context-rejected') {
+      setInput(sentPrompt)
+      lastSentClusterRef.current = null
+      useChatStore.getState().setNotice({
+        kind: 'info',
+        text: '所选簇资料已变化或失效，请回到运行详情重新预览后再发送。',
+      })
+    }
   }
 
   /** 约束 1 重试：重发本会话最后一条用户消息 */
@@ -495,6 +580,7 @@ export function ChatPage() {
       undefined,
       state.lastSubmissionId ?? undefined,
       lastSentDiscussionRef.current,
+      lastSentClusterRef.current ?? undefined,
     )
   }
 
@@ -559,6 +645,7 @@ export function ChatPage() {
     const card = useChatStore.getState().scriptCard
     if (!card) return
     dispatchConfirm({ type: 'reset' })
+    lastSentClusterRef.current = null
     void send(card.user_request)
   }
 
@@ -566,6 +653,7 @@ export function ChatPage() {
   const switchTo = useCallback(
     (id: string) => {
       if (id === useChatStore.getState().sessionId) return
+      clearClusterPreview()
       setStopping(false)
       setSlowHint(false)
       dispatchConfirm({ type: 'reset' })
@@ -624,6 +712,7 @@ export function ChatPage() {
         return
       }
       clearSession()
+      clearClusterPreview()
       dispatchConfirm({ type: 'reset' })
       setStopping(false)
       setSlowHint(false)
@@ -937,6 +1026,18 @@ export function ChatPage() {
             <p className="mb-1.5 text-xs text-muted-foreground">仍在执行，可能耗时较久</p>
           )}
           <div className="composer-shell rounded-xl border border-border bg-card px-3 pb-2 pt-2">
+          {clusterPreview ? (
+            <SelectedClusterAttachment
+              preview={clusterPreview}
+              retrievalBackend={clusterRetrieval}
+              onRemove={() => {
+                clusterAttachedRef.current = false
+                setClusterPreview(null)
+                setClusterRetrieval(null)
+                lastSentClusterRef.current = null
+              }}
+            />
+          ) : null}
           <ResearchContextPicker
             key={researchPickerKey}
             projectId={currentProject?.id ?? null}
@@ -992,7 +1093,16 @@ export function ChatPage() {
             <button
               type="button"
               aria-pressed={discussionMode}
-              onClick={() => setDiscussionMode((v) => !v)}
+              onClick={() => {
+                if (clusterPreview) {
+                  useChatStore.getState().setNotice({
+                    kind: 'info',
+                    text: '引用所选簇资料需要保持只读方法讨论。',
+                  })
+                  return
+                }
+                setDiscussionMode((v) => !v)
+              }}
               className={
                 discussionMode
                   ? 'mt-1 flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-xs text-primary-foreground'

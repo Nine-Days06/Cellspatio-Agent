@@ -10,6 +10,7 @@ import { STAGE_STATUS_LABEL, executionStatusLabel } from '@/lib/stageLabels'
 import { parseRunSide, runSideParam } from '@/lib/runComparison'
 import { cn } from '@/lib/utils'
 import type {
+  ClusterFocus,
   ProjectRunDetail,
   ProjectRunStage,
   ProjectRunSummary,
@@ -164,11 +165,15 @@ function StageSection({
   projectId,
   sessionId,
   runId,
+  clusterFocus,
+  onClearClusterFocus,
 }: {
   stage: ProjectRunStage
   projectId: string
   sessionId: string
   runId: string
+  clusterFocus?: ClusterFocus | null
+  onClearClusterFocus?: () => void
 }) {
   return (
     <section className="space-y-3 border-t border-border py-4 first:border-t-0">
@@ -237,6 +242,8 @@ function StageSection({
           sessionId={sessionId}
           runId={runId}
           attempts={stage.attempts}
+          focus={clusterFocus}
+          onClearFocus={onClearClusterFocus}
         />
       ) : null}
     </section>
@@ -247,10 +254,14 @@ function RunDetailPanel({
   projectId,
   sessionId,
   runId,
+  clusterFocus,
+  onClearClusterFocus,
 }: {
   projectId: string
   sessionId: string
   runId: string
+  clusterFocus?: ClusterFocus | null
+  onClearClusterFocus?: () => void
 }) {
   const query = useProjectRun(projectId, sessionId, runId)
   if (query.isPending) return <p className="p-4 text-sm text-muted-foreground">读取运行详情…</p>
@@ -318,6 +329,8 @@ function RunDetailPanel({
             projectId={projectId}
             sessionId={sessionId}
             runId={runId}
+            clusterFocus={clusterFocus}
+            onClearClusterFocus={onClearClusterFocus}
           />
         ))}
       </div>
@@ -334,6 +347,17 @@ export function RunsPage() {
   const compare = params.get('compare') === '1'
   const left = parseRunSide(params.get('left'))
   const right = parseRunSide(params.get('right'))
+  const clusterFocus = useMemo<ClusterFocus | null>(() => {
+    const clusterAttempt = params.get('cluster_attempt')
+    const markerAttempt = params.get('marker_attempt')
+    const clusterId = params.get('cluster_id')
+    if (!clusterAttempt || !markerAttempt || !clusterId) return null
+    return {
+      cluster_attempt_id: clusterAttempt,
+      marker_attempt_id: markerAttempt,
+      cluster_id: clusterId,
+    }
+  }, [params])
   const projectsQuery = useProjects()
   const projects = projectsQuery.data?.projects ?? []
   const project = projects.find((item) => item.id === projectId) ?? null
@@ -370,6 +394,13 @@ export function RunsPage() {
     if (nextLeft) next.set('left', runSideParam(nextLeft))
     if (nextRight) next.set('right', runSideParam(nextRight))
     navigate('/runs', next.toString())
+  }
+  const clearClusterFocus = () => {
+    if (!clusterFocus || !projectId || !sessionId || !runId) return
+    navigate(
+      '/runs',
+      new URLSearchParams({ project: projectId, session: sessionId, run: runId }).toString(),
+    )
   }
 
   return (
@@ -523,6 +554,8 @@ export function RunsPage() {
                 projectId={projectId}
                 sessionId={sessionId}
                 runId={runId}
+                clusterFocus={clusterFocus}
+                onClearClusterFocus={clearClusterFocus}
               />
             ) : (
               <div className="p-4 text-sm text-muted-foreground">

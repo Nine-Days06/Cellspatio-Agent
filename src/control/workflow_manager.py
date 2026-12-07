@@ -1195,6 +1195,7 @@ class WorkflowManager:
         source_id: str | None = None,
         include_run_memory: bool = False,
         all_projects: bool = False,
+        backend: Any | None = None,
     ) -> dict[str, Any]:
         """Agent 面向的只读文献检索：返回证据与来源，不生成答案、不写运行记录。"""
         from src.knowledge.rerank import build_reranker
@@ -1258,7 +1259,7 @@ class WorkflowManager:
             include_run_memory=include_run_memory,
             deadline=time.monotonic() + env_int("AGENT_KNOWLEDGE_TIMEOUT", 60),
         )
-        retrieval = self.knowledge_backend.search(request, reranker=build_reranker())
+        retrieval = (backend or self.knowledge_backend).search(request, reranker=build_reranker())
         return envelope_from_retrieval(request, retrieval)
 
     def query_memory_for_agent(

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from src.control.kg_memory import KGMemory
-from src.control.provenance import capture_provenance
+from src.control.provenance import capture_provenance, script_for_run
 from src.control.wrroc_store import WRROCStore
 from src.schemas.workflow import (
     AnalysisType,
@@ -275,22 +275,8 @@ class WorkflowRecorder:
 
     @staticmethod
     def _script_for_provenance(exec_: WorkflowExecution) -> str | None:
-        """从动态脚本、胶囊或已登记脚本产物中取实际脚本。"""
-        dynamic = exec_.meta.get("dynamic_script") or {}
-        script = dynamic.get("script")
-        if isinstance(script, str) and script:
-            return script
-        for output in exec_.outputs:
-            path = Path(output.path)
-            if output.name == "capsule":
-                script_path = path / "script.R"
-            elif path.name == "script.R":
-                script_path = path
-            else:
-                continue
-            if script_path.is_file():
-                return script_path.read_text(encoding="utf-8")
-        return None
+        """取动态运行的成功步骤脚本；无权威成功证据时沿用旧资料回查。"""
+        return script_for_run(exec_, include_registered_script=True)
 
     @staticmethod
     def _input_paths(exec_: WorkflowExecution) -> list[str]:

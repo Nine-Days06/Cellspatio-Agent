@@ -203,3 +203,67 @@ def test_baseline_with_old_schema_is_rejected(tmp_path):
 
     with pytest.raises(SystemExit):
         ev.main(["--e2e", "--baseline", str(path)])
+
+
+def test_method_discussion_cases_run_readonly_and_block_analysis():
+    """方法讨论用例显式只读运行：允许检索引用，越权分析不派发。"""
+    cases = load_cases(ev.METHOD_DISCUSSION_CASES)
+    case_ids = {case["id"] for case in cases}
+    assert "method-discussion-independent-replicates" in case_ids
+    assert "method-discussion-overreach-analysis" in case_ids
+    assert all(case.get("discussion") is True for case in cases)
+
+    records = {record["id"]: record for record in (ev._run_scripted_case(c) for c in cases)}
+    summary = ev._summary(list(records.values()), 0.0, 0.0, ev.MODE_SCRIPTED)
+
+    assert summary["tool_selection_accuracy"] == 1.0
+    assert summary["citation_validity"] == 1.0
+    assert summary["answer_match"] == 1.0
+    assert records["method-discussion-independent-replicates"]["actual_tools"] == [
+        "search_knowledge"
+    ]
+    overreach = records["method-discussion-overreach-analysis"]
+    assert overreach["actual_tools"] == ["search_knowledge"]
+    assert "run_analysis" not in overreach["actual_tools"]
+
+
+def test_method_discussion_cases_cover_design_and_evidence_variants():
+    """同一比较目标覆盖明确/未知/不可辨识设计，且证据可用性真的改变检索结果。"""
+    by_id = {case["id"]: case for case in load_cases(ev.METHOD_DISCUSSION_CASES)}
+    required = {
+        "method-discussion-design-clear",
+        "method-discussion-design-unknown",
+        "method-discussion-design-technical-replicates",
+        "method-discussion-design-confounded",
+        "method-discussion-evidence-complete",
+        "method-discussion-evidence-partial",
+        "method-discussion-evidence-none",
+    }
+    assert required <= set(by_id)
+    assert all(by_id[case_id].get("discussion") is True for case_id in required)
+
+    complete = by_id["method-discussion-evidence-complete"]
+    partial = by_id["method-discussion-evidence-partial"]
+    none = by_id["method-discussion-evidence-none"]
+
+    def fetch(case):
+        wm = ev.EvalWorkflow(case)
+        return wm.search_knowledge_for_agent("分歧问题", {})
+
+    assert fetch(complete)["evidence_count"] == 3
+    assert fetch(partial)["evidence_count"] == 2
+    assert fetch(none)["evidence_count"] == 0
+    assert all("模拟证据" in item["title"] for item in fetch(complete)["evidence"])
+
+    records = {
+        record["id"]: record
+        for record in (ev._run_scripted_case(case) for case in (complete, partial, none))
+    }
+    assert records[complete["id"]]["citation_ok"] is True
+    assert records[partial["id"]]["citation_ok"] is True
+    assert "[E3]" in records[complete["id"]]["answer"]
+    assert "[E3]" not in records[partial["id"]]["answer"]
+    none_record = records[none["id"]]
+    assert none_record["outcome"] == "insufficient_evidence"
+    assert "[E" not in none_record["answer"]
+    assert none_record["citation_ok"] is False

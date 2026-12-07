@@ -755,6 +755,57 @@ describe('send：SSE 接线', () => {
     await pending
   })
 
+  it('send 将完整 cluster_context 原样传给 streamChat', async () => {
+    const { ctl, release } = holdStream()
+    useChatStore.getState().setSession('s1', [])
+    const clusterContext = {
+      project_id: 'p1',
+      session_id: 's1',
+      run_id: 'r1',
+      cluster_attempt_id: 'a1',
+      marker_attempt_id: 'm1',
+      cluster_id: '0',
+      review_id: '0123456789abcdef0123456789abcdef',
+      version: 'a'.repeat(64),
+      recipient: { provider: 'openai', model: 'gpt-x', endpoint: 'b'.repeat(16), endpoint_label: 'api.example.com' },
+    }
+    const pending = useChatStore.getState().send('解释簇 0', undefined, undefined, true, clusterContext)
+
+    expect(vi.mocked(streamChat).mock.calls.at(-1)?.[0]).toMatchObject({
+      discussion: true,
+      clusterContext,
+    })
+
+    ctl.onEnd?.('done')
+    release()
+    await pending
+  })
+
+  it('cluster_context 预流 409 撤下本次乐观用户项，保留已确认历史', async () => {
+    const clusterContext = {
+      project_id: 'p1',
+      session_id: 's1',
+      run_id: 'r1',
+      cluster_attempt_id: 'a1',
+      marker_attempt_id: 'm1',
+      cluster_id: '0',
+      review_id: '0123456789abcdef0123456789abcdef',
+      version: 'a'.repeat(64),
+      recipient: { provider: 'openai', model: 'gpt-x', endpoint: 'b'.repeat(16), endpoint_label: 'api.example.com' },
+    }
+    useChatStore.getState().setSession('s1', [assistant({ content: '既有回答' })])
+    vi.mocked(streamChat).mockImplementationOnce(() =>
+      Promise.reject(new ApiError(409, '所选簇资料版本已变化，请重新预览')),
+    )
+
+    await useChatStore.getState().send('讨论这个簇', undefined, undefined, true, clusterContext)
+
+    const s = useChatStore.getState()
+    expect(s.history.map((message) => message.content)).toEqual(['既有回答'])
+    expect(s.lastSubmissionId).toBeNull()
+    expect(s.notice?.text).toContain('请重新预览')
+  })
+
   it('HTTP 409 → ApiError detail 落提示（onEnd(error) 未提前收尾时由 catch 兜）', async () => {
     vi.mocked(streamChat).mockImplementationOnce((options) => {
       options.onEnd('error')

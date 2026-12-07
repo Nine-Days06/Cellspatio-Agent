@@ -171,6 +171,11 @@ def run_turn(
     emit: Emit,
     before_done: BeforeDone | None = None,
     research_context: str | None = None,
+    cluster_context: str | None = None,
+    cluster_binding: dict[str, Any] | None = None,
+    runtime: Any | None = None,
+    knowledge_backend: Any | None = None,
+    knowledge_unavailable: str | None = None,
     discussion: bool = False,
 ) -> dict[str, Any]:
     """执行一轮对话并返回运行时结果。
@@ -225,11 +230,15 @@ def run_turn(
             partial.append(event["text"])
         return delivered
 
-    result = agent.agent_runtime.execute(
+    active_runtime = runtime if runtime is not None else agent.agent_runtime
+    result = active_runtime.execute(
         prompt,
         context,
         on_event=record,
         research_context=research_context,
+        cluster_context=cluster_context,
+        knowledge_backend=knowledge_backend,
+        knowledge_unavailable=knowledge_unavailable,
         discussion=discussion,
     )
 
@@ -237,6 +246,9 @@ def run_turn(
     if not isinstance(results, dict):
         results = {}
     results["chat_mode"] = "chat"
+    if cluster_binding is not None:
+        # 只留能指回原运行/尝试的本地绑定，摘要正文不进入历史与结果。
+        results["selected_cluster"] = cluster_binding
     result["results"] = results
 
     if result.get("status") == "aborted":

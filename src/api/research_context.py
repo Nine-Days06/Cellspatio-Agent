@@ -56,10 +56,15 @@ def preview_response(
         "version": background["version"],
         "fields": selected,
         "text": build_text(background, selected),
-        "recipient": {
-            "provider": getattr(settings, "provider", "") or LLM_PROVIDER,
-            "model": getattr(settings, "model", "") or getattr(agent, "llm_model", "") or "",
-        },
+        "recipient": recipient(settings, agent),
+    }
+
+
+def recipient(settings: Any, agent: Any) -> dict[str, str]:
+    """本轮实际接收方；设置缺失时回退环境默认与运行时模型名。"""
+    return {
+        "provider": getattr(settings, "provider", "") or LLM_PROVIDER,
+        "model": getattr(settings, "model", "") or getattr(agent, "llm_model", "") or "",
     }
 
 

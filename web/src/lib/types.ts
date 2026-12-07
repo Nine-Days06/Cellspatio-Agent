@@ -43,6 +43,44 @@ export interface ResearchContextSelection {
   fields: string[]
 }
 
+export interface ClusterRecipient {
+  provider: string
+  model: string
+  endpoint: string
+  endpoint_label: string
+}
+
+export interface ClusterContextIdentity {
+  project_id: string
+  session_id: string
+  run_id: string
+  cluster_attempt_id: string
+  marker_attempt_id: string
+  cluster_id: string
+  review_id: string
+}
+
+/** 落库到结果里的本地来源引用；只含身份与版本，不含摘要。 */
+export type SelectedClusterBinding = ClusterContextIdentity & { version: string }
+
+/** GET …/clusters/{attempt}/summary：本轮实际发送的摘要与接收方。 */
+export interface ClusterPreview {
+  identity: ClusterContextIdentity
+  summary: string
+  version: string
+  recipient: ClusterRecipient
+}
+
+/** POST /api/chat 的单簇资料引用；形状来自预览。 */
+export type ClusterContextSelection = SelectedClusterBinding & { recipient: ClusterRecipient }
+
+/** 运行详情 URL 中用于精确回查的簇定位参数。 */
+export interface ClusterFocus {
+  cluster_attempt_id: string
+  marker_attempt_id: string
+  cluster_id: string
+}
+
 /** 标题来源：default=未命名，explicit=用户/调用方命名，derived=首条消息截断，model=模型生成。 */
 export type TitleSource = 'default' | 'explicit' | 'derived' | 'model'
 
@@ -261,6 +299,8 @@ export interface MessageResults {
   chat_mode?: ChatMode
   knowledge_qa?: KnowledgeQAResult
   knowledge_evidence?: ChatKnowledgeResult
+  /** 本轮引用的单簇资料来源；只含本地绑定身份与版本。 */
+  selected_cluster?: SelectedClusterBinding
   [key: string]: unknown
 }
 
@@ -283,6 +323,7 @@ export type ChatKnowledgeOutcome =
   | 'insufficient_evidence'
   | 'knowledge_unavailable'
   | 'citation_invalid'
+  | 'answer_incomplete'
 
 export interface ChatKnowledgeEvidence {
   evidence_id: string

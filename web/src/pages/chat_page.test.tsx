@@ -10,6 +10,7 @@
  * 会话 id 每用例唯一：SessionWorkspace 单例的 restore 标记跨用例存活，
  * 同一 sid 的第二次拉取不再带 restore=1。
  */
+import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +18,13 @@ import { EMPTY_FALLBACK } from '@/components/MessageList'
 import { ChatPage } from '@/pages/ChatPage'
 import { ApiError } from '@/lib/api'
 import { queryKeys } from '@/lib/queries'
+import {
+  clearClusterPreview,
+  stageClusterPreview,
+  takeClusterPreview,
+} from '@/lib/selectedClusterHandoff'
 import type {
+  ClusterPreview,
   DataCardPayload,
   MessagesResponse,
   PendingScript,
@@ -153,6 +160,28 @@ function makeSummary(id: string, title = '测试会话'): SessionSummary {
   }
 }
 
+function clusterPreviewFor(sid: string): ClusterPreview {
+  return {
+    identity: {
+      project_id: 'p1',
+      session_id: sid,
+      run_id: 'r1',
+      cluster_attempt_id: 'a1',
+      marker_attempt_id: 'm1',
+      cluster_id: '0',
+      review_id: '0123456789abcdef0123456789abcdef',
+    },
+    summary: '以下是单簇资料\n- 聚类簇：0',
+    version: 'a'.repeat(64),
+    recipient: {
+      provider: 'openai',
+      model: 'gpt-x',
+      endpoint: 'b'.repeat(16),
+      endpoint_label: 'api.example.com',
+    },
+  }
+}
+
 function pendingCard(overrides: Partial<ScriptCardPayload> = {}): ScriptCardPayload {
   return {
     message_id: 7,
@@ -229,6 +258,7 @@ beforeEach(() => {
   })
   fetchMock.mockImplementation(routeFetch)
   payloads.clear()
+  clearClusterPreview()
   vi.stubGlobal('fetch', fetchMock)
 })
 
@@ -1344,5 +1374,211 @@ describe('ChatPage 会话列表接线', () => {
     expect(state.scriptCard).toBeNull()
     expect(state.dataCard).toBeNull()
     expect(state.softWarn).toBe(false)
+  })
+
+  it('从运行详情装入同源簇资料：仍需用户发问，发送时带完整 cluster_context', async () => {
+    const sid = nextSid()
+    const preview: ClusterPreview = {
+      identity: {
+        project_id: 'p1',
+        session_id: sid,
+        run_id: 'r1',
+        cluster_attempt_id: 'a1',
+        marker_attempt_id: 'm1',
+        cluster_id: '0',
+        review_id: '0123456789abcdef0123456789abcdef',
+      },
+      summary: '以下是单簇资料\n- 聚类簇：0',
+      version: 'a'.repeat(64),
+      recipient: {
+        provider: 'openai',
+        model: 'gpt-x',
+        endpoint: 'b'.repeat(16),
+        endpoint_label: 'api.example.com',
+      },
+    }
+    stageClusterPreview(sid, preview, 'local')
+    await renderReady(sid, { messages: [] })
+
+    expect(await screen.findByText(/已装入所选簇资料/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('输入你的问题'), { target: { value: '讨论这个簇' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(streamChatMock).toHaveBeenCalled())
+    const options = streamChatMock.mock.calls.at(-1)?.[0] as {
+      discussion?: boolean
+      clusterContext?: unknown
+    }
+    expect(options.discussion).toBe(true)
+    expect(options.clusterContext).toEqual({
+      ...preview.identity,
+      version: preview.version,
+      recipient: preview.recipient,
+    })
+    await waitFor(() => expect(screen.queryByText(/已装入所选簇资料/)).not.toBeInTheDocument())
+  })
+
+  it('切换会话清除待发簇资料', async () => {
+    const sidA = nextSid()
+    const sidB = nextSid()
+    stageClusterPreview(sidA, clusterPreviewFor(sidA), 'local')
+    await renderReady(sidA, {
+      messages: [],
+      sessions: [makeSummary(sidA, '甲会话'), makeSummary(sidB, '乙会话')],
+    })
+    expect(await screen.findByText(/已装入所选簇资料/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^乙会话/ }))
+    await waitFor(() => expect(useChatStore.getState().sessionId).toBe(sidB))
+    expect(screen.queryByText(/已装入所选簇资料/)).not.toBeInTheDocument()
+  })
+
+  it('已有其他活动会话时仍按运行入口切到原会话并装入簇资料', async () => {
+    const sidOld = nextSid()
+    const sidTarget = nextSid()
+    stageClusterPreview(sidTarget, clusterPreviewFor(sidTarget), 'local')
+    useChatStore.setState({ sessionId: sidOld, history: [] })
+    window.history.replaceState({}, '', `/workspace?session=${sidTarget}`)
+
+    await renderReady(sidTarget, {
+      messages: [],
+      sessions: [makeSummary(sidOld, '旧会话'), makeSummary(sidTarget, '目标会话')],
+    })
+
+    await waitFor(() => expect(useChatStore.getState().sessionId).toBe(sidTarget))
+    expect(await screen.findByText(/已装入所选簇资料/)).toBeInTheDocument()
+  })
+
+  it('用户手动切走后清弃尚未消费的旧暂存，稍后回到旧会话也不复活', async () => {
+    const sidA = nextSid()
+    const sidB = nextSid()
+    stageClusterPreview(sidA, clusterPreviewFor(sidA), 'local')
+    useChatStore.setState({ sessionId: sidB, history: [] })
+    await renderReady(sidB, {
+      messages: [],
+      sessions: [makeSummary(sidB, '乙会话'), makeSummary(sidA, '甲会话')],
+    })
+    expect(screen.queryByText(/已装入所选簇资料/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^甲会话/ }))
+    await waitFor(() => expect(useChatStore.getState().sessionId).toBe(sidA))
+    expect(screen.queryByText(/已装入所选簇资料/)).not.toBeInTheDocument()
+  })
+
+  it('版本冲突保留已输入问题并提示重新预览', async () => {
+    const sid = nextSid()
+    stageClusterPreview(sid, clusterPreviewFor(sid), 'local')
+    await renderReady(sid, { messages: [] })
+    expect(await screen.findByText(/已装入所选簇资料/)).toBeInTheDocument()
+    streamChatMock.mockImplementationOnce(() =>
+      Promise.reject(new ApiError(409, '所选簇资料版本已变化，请重新预览')),
+    )
+
+    fireEvent.change(screen.getByLabelText('输入你的问题'), { target: { value: '讨论这个簇' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() =>
+      expect(useChatStore.getState().notice?.text).toContain('请回到运行详情重新预览'),
+    )
+    expect(screen.getByLabelText('输入你的问题')).toHaveValue('讨论这个簇')
+    expect(screen.queryByText(/已装入所选簇资料/)).not.toBeInTheDocument()
+    expect(
+      useChatStore.getState().history.some(
+        (message) => message.role === 'user' && message.content === '讨论这个簇',
+      ),
+    ).toBe(false)
+  })
+
+  it('普通回合不携带所选簇附件', async () => {
+    const sid = nextSid()
+    await renderReady(sid, { messages: [] })
+    fireEvent.change(screen.getByLabelText('输入你的问题'), { target: { value: '普通问题' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(streamChatMock).toHaveBeenCalled())
+    expect(
+      (streamChatMock.mock.calls.at(-1)?.[0] as { clusterContext?: unknown }).clusterContext,
+    ).toBeUndefined()
+  })
+
+  it('StrictMode 且 sessions 迟到时，从运行进入原会话仍保留附件与讨论模式', async () => {
+    const sidOld = nextSid()
+    const sidTarget = nextSid()
+    stageClusterPreview(sidTarget, clusterPreviewFor(sidTarget), 'local')
+    seedMessages(sidTarget, [])
+    useChatStore.setState({ sessionId: sidOld, history: [] })
+    window.history.replaceState({}, '', `/workspace?session=${sidTarget}`)
+    listProjectsMock.mockResolvedValue({ projects: [] })
+    let releaseSessions!: (value: { sessions: SessionSummary[] }) => void
+    listSessionsMock.mockReturnValue(
+      new Promise<{ sessions: SessionSummary[] }>((resolve) => {
+        releaseSessions = resolve
+      }),
+    )
+
+    render(
+      <StrictMode>
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <ChatPage />
+        </QueryClientProvider>
+      </StrictMode>,
+    )
+
+    await act(async () => {
+      releaseSessions({
+        sessions: [makeSummary(sidOld, '旧会话'), makeSummary(sidTarget, '目标会话')],
+      })
+    })
+    await waitFor(() => expect(useChatStore.getState().sessionId).toBe(sidTarget))
+    expect(await screen.findByText(/已装入所选簇资料/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '只读方法讨论' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+  })
+
+  it('StrictMode 重跑同源活动会话 effect 时保留附件与讨论模式', async () => {
+    const sid = nextSid()
+    stageClusterPreview(sid, clusterPreviewFor(sid), 'local')
+    seedMessages(sid, [])
+    useChatStore.setState({ sessionId: sid, history: [] })
+    window.history.replaceState({}, '', '/workspace')
+    listProjectsMock.mockResolvedValue({ projects: [] })
+    listSessionsMock.mockResolvedValue({ sessions: [makeSummary(sid)] })
+
+    render(
+      <StrictMode>
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <ChatPage />
+        </QueryClientProvider>
+      </StrictMode>,
+    )
+
+    expect(await screen.findByText(/已装入所选簇资料/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '只读方法讨论' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+  })
+
+  it('切到目标会话时清弃其他会话的旧暂存，稍后不会复活', async () => {
+    const sidStale = nextSid()
+    const sidOld = nextSid()
+    const sidTarget = nextSid()
+    stageClusterPreview(sidStale, clusterPreviewFor(sidStale), 'local')
+    useChatStore.setState({ sessionId: sidOld, history: [] })
+    window.history.replaceState({}, '', `/workspace?session=${sidTarget}`)
+    await renderReady(sidTarget, {
+      messages: [makeMsg(sidTarget, { role: 'user', content: '目标历史' })],
+      sessions: [makeSummary(sidTarget, '目标会话'), makeSummary(sidOld, '旧会话')],
+    })
+
+    expect(useChatStore.getState().sessionId).toBe(sidTarget)
+    expect(takeClusterPreview('Stale')).toBeNull()
+    expect(takeClusterPreview(sidStale)).toBeNull()
   })
 })

@@ -217,15 +217,17 @@ export function KnowledgeEvidence({
           </ul>
         </div>
       )}
-      <SaveAnswerButton
-        question={question}
-        answer={answer}
-        projectId={projectId}
-        citations={data.evidence.map((item) => ({
-          title: item.title,
-          evidence_id: item.evidence_id,
-        }))}
-      />
+      {data.outcome === 'supported_answer' && (
+        <SaveAnswerButton
+          question={question}
+          answer={answer}
+          projectId={projectId}
+          citations={data.evidence.map((item) => ({
+            title: item.title,
+            evidence_id: item.evidence_id,
+          }))}
+        />
+      )}
     </details>
   )
 }

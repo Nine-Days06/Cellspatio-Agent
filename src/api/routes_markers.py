@@ -26,6 +26,7 @@ from src.api.authorized_run import StageClaim, run_authorized
 from src.api.deps import StoreDep
 from src.api.errors import EVIDENCE_ERRORS
 from src.api.routes_pca import PcaRequest
+from src.api.session_locks import session_guard
 from src.api.stage_history import history_entry
 from src.api.stage_lookup import (
     require_cluster,
@@ -362,28 +363,30 @@ def review_markers(
 ) -> dict[str, Any]:
     """记录 marker 接受/拒绝；同 revision 幂等，内容或证据冲突返回 409。"""
     try:
-        run = require_run(store, session_id, run_id)
-        cluster = _associated(run, filter_attempt_id, pca_attempt_id, cluster_attempt_id)
-        attempt = run.attempt("marker", attempt_id, cluster_attempt_id)
-        if attempt is None:
-            raise HTTPException(404, "marker 关联不存在")
-        if attempt["status"] == "completed":
-            facts = marker_review_facts(
-                run, attempt, run_qc_root(request.app.state.analysis_roots, run)
+        # 与 /api/chat 的源校验+注册共用会话锁：复核不能在那一小段校验窗口内改判。
+        with session_guard(session_id):
+            run = require_run(store, session_id, run_id)
+            cluster = _associated(run, filter_attempt_id, pca_attempt_id, cluster_attempt_id)
+            attempt = run.attempt("marker", attempt_id, cluster_attempt_id)
+            if attempt is None:
+                raise HTTPException(404, "marker 关联不存在")
+            if attempt["status"] == "completed":
+                facts = marker_review_facts(
+                    run, attempt, run_qc_root(request.app.state.analysis_roots, run)
+                )
+                if facts.result is None:
+                    raise ValueError(facts.invalidated_reason)
+                if facts.blocked:
+                    raise ValueError("该 run 有阶段运行中，不能记录 marker 复核")
+            store.stages.record_marker_review(
+                session_id,
+                attempt_id,
+                body.decision,
+                body.reason,
+                "local-user",
+                MARKER_REVIEW_VERSION,
+                revision=body.revision,
             )
-            if facts.result is None:
-                raise ValueError(facts.invalidated_reason)
-            if facts.blocked:
-                raise ValueError("该 run 有阶段运行中，不能记录 marker 复核")
-        store.stages.record_marker_review(
-            session_id,
-            attempt_id,
-            body.decision,
-            body.reason,
-            "local-user",
-            MARKER_REVIEW_VERSION,
-            revision=body.revision,
-        )
         current = require_run(store, session_id, run_id)
         return view(current, cluster, run_qc_root(request.app.state.analysis_roots, current))
     except sqlite3.Error as exc:

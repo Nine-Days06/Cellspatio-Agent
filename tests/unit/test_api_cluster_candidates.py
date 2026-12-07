@@ -77,6 +77,74 @@ def _candidates(d, **params):
     return d.client.get(f"{d.base}/clusters/{d.cid}/candidates?{query}")
 
 
+def test_top_markers_drops_unbounded_symbols_and_nonfinite_scores(monkeypatch):
+    """同一清洗规则对候选、注释与预览一致：有界单行符号、有限效应量、同名取最大。"""
+    from src.api import cluster_candidates
+
+    rows = [
+        {"cluster_id": "0", "symbol": "A", "avg_log2FC": "1.0"},
+        {"cluster_id": "0", "symbol": "A", "avg_log2FC": "3.0"},
+        {"cluster_id": "0", "symbol": "B", "avg_log2FC": "inf"},
+        {"cluster_id": "0", "symbol": "C\nD", "avg_log2FC": "2.0"},
+        {"cluster_id": "0", "symbol": "E" * 100, "avg_log2FC": "2.0"},
+        {"cluster_id": "0", "symbol": "F", "avg_log2FC": "nan"},
+        {"cluster_id": "0", "symbol": "G", "avg_log2FC": "abc"},
+        {"cluster_id": "0", "symbol": "H", "avg_log2FC": "2.5"},
+    ]
+    monkeypatch.setattr(cluster_candidates, "verified_rows", lambda *_: rows)
+
+    markers = cluster_candidates.top_markers({}, "0")
+
+    assert [item["symbol"] for item in markers] == ["A", "H"]
+    assert markers[0]["avg_log2FC"] == 3.0
+
+
+def test_bad_marker_rows_do_not_500_candidate_or_annotation_entries(annotated, rows, monkeypatch):  # noqa: F811
+    """既有候选与簇注释入口遇到脏 marker 行要降级，不得 500。"""
+    from src.api import cluster_candidates
+    from src.api.cluster_annotations import current_evidence_version
+
+    d = annotated
+    d.store.save_project_background(d.pid, {"species": "human", "tissue": "blood"})
+    bad = [
+        {"cluster_id": "0", "symbol": "X" * 80, "avg_log2FC": "inf"},
+        {"cluster_id": "0", "symbol": "bad\nname", "avg_log2FC": "nan"},
+        {"cluster_id": "0", "symbol": "OK", "avg_log2FC": "2.0"},
+    ]
+    monkeypatch.setattr(cluster_candidates, "verified_rows", lambda *_: bad)
+
+    candidates = _candidates(d)
+    assert candidates.status_code == 200, candidates.text
+    assert [item["symbol"] for item in candidates.json()["markers"]] == ["OK"]
+
+    version = current_evidence_version(
+        d.store.get_qc_run(d.sid, d.rid), d.cid, d.maid, "0", "blood"
+    )
+    annotation = d.client.post(
+        f"{d.base}/clusters/{d.cid}/annotations",
+        json={
+            "cluster_attempt_id": d.cid,
+            "marker_attempt_id": d.maid,
+            "marker_review_id": _current_review_id(d),
+            "cluster_id": "0",
+            "kind": "label",
+            "label": "T cell",
+            "reason": "来源核对",
+            "evidence_version": version,
+            "revision": d.client.get(d.marker_path).json()["revision"],
+        },
+    )
+    assert annotation.status_code < 500, annotation.text
+
+
+def _current_review_id(d) -> str:
+    """当前接受复核 id；从预览身份取，避免读私有理由。"""
+    query = f"marker_attempt_id={d.maid}&cluster_id=0"
+    return d.client.get(f"{d.base}/clusters/{d.cid}/summary?{query}").json()["identity"][
+        "review_id"
+    ]
+
+
 def test_candidates_use_local_rows_and_current_review(annotated, rows, gene):  # noqa: F811
     d = annotated
     d.store.save_project_background(

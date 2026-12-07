@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
 from evals.run_eval import load_cases  # noqa: E402
 
 DEFAULT_CASES = ROOT / "evals" / "knowledge_tool_cases.jsonl"
+METHOD_DISCUSSION_CASES = ROOT / "evals" / "method_discussion_cases.jsonl"
 REPORT_SCHEMA = "knowledge-tool-eval/2.0.0"
 MODE_SCRIPTED = "scripted"
 MODE_TOOL_SELECTION = "tool_selection"
@@ -137,29 +138,57 @@ class EvalWorkflow:
                 "message": "当前知识库没有检索到相关证据。",
                 "continue_tool_loop": True,
             }
-        evidence_id = f"c{len(self.calls)}"
-        evidence = {
-            "evidence_id": evidence_id,
-            "chunk_id": evidence_id,
-            "title": "Eval paper",
-            "content": f"{query}: evidence for evaluation.",
-        }
-        return {
-            "status": "success",
-            "type": "knowledge_evidence",
-            "query": query,
-            "scope": scope or "answer",
-            "evidence": [evidence],
-            "sources": [
+        evidence_entries = self.case.get("evidence_items")
+        if evidence_entries:
+            call_index = len(self.calls)
+            evidence = []
+            sources = []
+            for index, entry in enumerate(evidence_entries, start=1):
+                evidence_id = f"c{call_index}-{index}"
+                evidence.append(
+                    {
+                        "evidence_id": evidence_id,
+                        "chunk_id": evidence_id,
+                        "title": entry.get("title", ""),
+                        "content": entry.get("content", ""),
+                    }
+                )
+                sources.append(
+                    {
+                        "source_id": f"s{call_index}-{index}",
+                        "title": entry.get("title", ""),
+                        "doi": entry.get("doi", ""),
+                        "url": entry.get("url", ""),
+                        "evidence_ids": [evidence_id],
+                    }
+                )
+        else:
+            evidence_id = f"c{len(self.calls)}"
+            evidence = [
+                {
+                    "evidence_id": evidence_id,
+                    "chunk_id": evidence_id,
+                    "title": "Eval paper",
+                    "content": f"{query}: evidence for evaluation.",
+                }
+            ]
+            sources = [
                 {
                     "source_id": "s1",
                     "title": "Eval paper",
                     "evidence_ids": [evidence_id],
                 }
-            ],
+            ]
+        return {
+            "status": "success",
+            "type": "knowledge_evidence",
+            "query": query,
+            "scope": scope or "answer",
+            "evidence": evidence,
+            "sources": sources,
             "untraceable": 0,
-            "evidence_count": 1,
-            "source_count": 1,
+            "evidence_count": len(evidence),
+            "source_count": len(sources),
             "retrieval_status": "success",
             "message": "",
             "continue_tool_loop": True,
@@ -264,6 +293,7 @@ def _run_scripted_case(case: dict[str, Any]) -> dict[str, Any]:
         result = runtime.execute(
             case["input"],
             context={"history": []},
+            discussion=bool(case.get("discussion", False)),
         )
     finally:
         _restore_knowledge_tool(previous)
@@ -372,6 +402,7 @@ def _tool_selection_cases(
             result = runtime.execute(
                 case["input"],
                 context={"history": []},
+                discussion=bool(case.get("discussion", False)),
             )
             records.append(
                 _case_record(
